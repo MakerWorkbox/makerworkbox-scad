@@ -24,6 +24,7 @@ pub struct Project {
     root: PathBuf,
     /// The folder without links, to compare with.
     real_root: PathBuf,
+    markdown: bool,
 }
 
 fn extension(path: &Path) -> String {
@@ -44,7 +45,17 @@ impl Project {
         if !real_root.is_dir() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotADirectory, "The project is not a folder."));
         }
-        Ok(Self { root, real_root })
+        Ok(Self { root, real_root, markdown: false })
+    }
+
+    /// Include Markdown project notes when the host can display them.
+    pub fn with_markdown(mut self) -> Self {
+        self.markdown = true;
+        self
+    }
+
+    fn is_note(&self, path: &Path) -> bool {
+        self.markdown && extension(path) == "md"
     }
 
     pub fn root(&self) -> &Path {
@@ -91,7 +102,7 @@ impl Project {
 
     fn text_file(&self, path: &str) -> Result<PathBuf> {
         let file = self.inside(path)?;
-        if TEXT_FILES.contains(&extension(&file).as_str()) {
+        if self.is_note(&file) || TEXT_FILES.contains(&extension(&file).as_str()) {
             Ok(file)
         } else {
             Err(format!("'{path}' is not one of the supported text files: {}.", TEXT_FILES.join(", ")))
@@ -160,7 +171,11 @@ impl Project {
 
     fn model_file(&self, path: &str) -> Result<PathBuf> {
         let file = self.inside(path)?;
-        if is_listed(&file) { Ok(file) } else { Err(format!("'{path}' is not a kind of file that models use.")) }
+        if self.is_note(&file) || is_listed(&file) {
+            Ok(file)
+        } else {
+            Err(format!("'{path}' is not a kind of file that models use."))
+        }
     }
 
     /// Files that models can use, as paths below the project.
@@ -168,11 +183,28 @@ impl Project {
         self.find(MAX_FOLDERS, MAX_LISTED, |_| true).0
     }
 
+    /// A complete inventory for an archive. Never silently truncate to the sidebar limit.
+    pub fn archive_files(&self, limit: usize) -> Result<Vec<String>> {
+        match self.find(MAX_SOURCE_FOLDERS, limit.saturating_add(1), |_| true) {
+            (names, true) => Ok(names),
+            _ => Err("Could not list every project file. Check folder access and project size.".into()),
+        }
+    }
+
+    /// Open a regular project asset for bounded streaming.
+    pub fn open_asset(&self, name: &str) -> Result<std::fs::File> {
+        let path = self.model_file(name)?;
+        if !path.is_file() {
+            return Err(format!("Missing project file '{name}'."));
+        }
+        std::fs::File::open(path).map_err(|e| format!("Can't read '{name}': {e}"))
+    }
+
     /// All source files, as paths below the project.
     pub fn sources(&self) -> Result<Vec<String>> {
         match self.find(MAX_SOURCE_FOLDERS, usize::MAX, |path| path.to_lowercase().ends_with(".scad")) {
             (found, true) => Ok(found),
-            _ => Err(format!("'{}' has too many folders to search.", self.root.display())),
+            _ => Err(format!("'{}' could not be searched completely.", self.root.display())),
         }
     }
 
@@ -181,16 +213,27 @@ impl Project {
         let mut found = Vec::new();
         let mut folders = VecDeque::from([self.root.clone()]);
         let mut visited = 0;
+        let mut complete = true;
         while let Some(folder) = folders.pop_front() {
             visited += 1;
             if visited > max_folders {
                 found.sort();
                 return (found, false);
             }
-            let Ok(entries) = std::fs::read_dir(folder) else { continue };
-            for entry in entries.flatten() {
+            let Ok(entries) = std::fs::read_dir(folder) else {
+                complete = false;
+                continue;
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    complete = false;
+                    continue;
+                };
                 let path = entry.path();
-                let Ok(kind) = entry.file_type() else { continue };
+                let Ok(kind) = entry.file_type() else {
+                    complete = false;
+                    continue;
+                };
                 if kind.is_dir() && !is_skipped(&entry.file_name().to_string_lossy()) {
                     folders.push_back(path);
                 } else if kind.is_file()
@@ -205,14 +248,14 @@ impl Project {
             }
         }
         found.sort();
-        (found, true)
+        (found, complete)
     }
 
     /// The path below the project of a file that [`Project::list`] would contain.
     pub fn relative(&self, path: &Path) -> Option<String> {
         let relative = path.strip_prefix(&self.root).ok()?;
         let skipped = relative.parent()?.components().any(|part| is_skipped(&part.as_os_str().to_string_lossy()));
-        (!skipped && is_listed(path)).then(|| relative.to_string_lossy().replace('\\', "/"))
+        (!skipped && (self.is_note(path) || is_listed(path))).then(|| relative.to_string_lossy().replace('\\', "/"))
     }
 }
 

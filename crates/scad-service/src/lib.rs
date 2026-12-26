@@ -220,6 +220,20 @@ pub struct Service {
 }
 
 impl Service {
+    /// A cut can be filled back in by another top-level object.
+    pub fn validate_cut(before: &Outcome, after: &Outcome) -> Result<(), String> {
+        let volume = |outcome: &Outcome| match outcome.rendered.geometry.as_deref() {
+            Some(Geometry::Solid(mesh)) => mesh.volume(),
+            _ => 0.0,
+        };
+        if volume(before) - volume(after) <= volume(before) * 1e-12 {
+            return Err("The cut changes nothing, because another object fills it. \
+                        Put both objects into one union() first."
+                .into());
+        }
+        Ok(())
+    }
+
     /// Answers a request. The error is a message for the user.
     pub fn handle(
         &mut self,
@@ -317,14 +331,8 @@ impl Service {
                 let drawing = Drawing { shapes: shapes.collect(), height: *height, is_cut: *cut };
                 let change = self.engine.draw(&before, (surface.point, surface.normal), &drawing, cancelled)?;
                 let (reply, (after, _)) = self.preview(files, path, &before, change, settings, cancelled)?;
-                let volume = |outcome: &Outcome| match outcome.rendered.geometry.as_deref() {
-                    Some(Geometry::Solid(mesh)) => mesh.volume(),
-                    _ => 0.0,
-                };
-                if *cut && volume(&before) - volume(&after) <= volume(&before) * 1e-12 {
-                    return Err("The cut changes nothing, because another object fills it. \
-                        Put both objects into one union() first."
-                        .into());
+                if *cut {
+                    Self::validate_cut(&before, &after)?;
                 }
                 reply
             }

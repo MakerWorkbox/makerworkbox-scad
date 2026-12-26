@@ -9,7 +9,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use scad_engine::picture::{self, Camera};
-use scad_engine::{Outcome, Scene, View};
+use scad_engine::{DiskFiles, FileSource, Outcome, Scene, View};
 use scad_language::{REFERENCE, reference};
 use scad_project::{Project, version};
 use scad_service::{Request, RunSettings, Service, check, report};
@@ -148,6 +148,8 @@ type Answer = Result<Vec<ContentBlock>, String>;
 #[derive(Clone)]
 pub struct Server {
     project: Arc<Project>,
+    model_files: fn(DiskFiles) -> Box<dyn FileSource + Sync>,
+    activity: Option<Arc<dyn Fn(&'static str, bool) + Send + Sync>>,
     service: Arc<Mutex<Service>>,
     /// Held while a file is compared and written, so that simultaneous edits cannot undo each other.
     editing: Arc<Mutex<()>>,
@@ -171,13 +173,51 @@ fn literal(value: &Value) -> Result<String, String> {
 
 impl Server {
     pub fn new(project: &Path) -> std::io::Result<Self> {
-        Ok(Self { project: Arc::new(Project::new(project)?), service: Arc::default(), editing: Arc::default() })
+        Ok(Self {
+            project: Arc::new(Project::new(project)?),
+            model_files: |base| Box::new(base),
+            activity: None,
+            service: Arc::default(),
+            editing: Arc::default(),
+        })
+    }
+
+    /// Decorate the project-restricted model reader with host-managed libraries.
+    pub fn with_model_files(mut self, files: fn(DiskFiles) -> Box<dyn FileSource + Sync>) -> Self {
+        self.model_files = files;
+        self
+    }
+
+    /// Report tool start and completion to the host without sharing arguments.
+    pub fn with_activity(mut self, notify: impl Fn(&'static str, bool) + Send + Sync + 'static) -> Self {
+        self.activity = Some(Arc::new(notify));
+        self
     }
 
     /// Runs a tool away from the thread that answers messages.
-    async fn answer(&self, action: impl FnOnce(&Self) -> Answer + Send + 'static) -> CallToolResult {
+    async fn answer(
+        &self,
+        name: &'static str,
+        action: impl FnOnce(&Self) -> Answer + Send + 'static,
+    ) -> CallToolResult {
         let server = self.clone();
-        match tokio::task::spawn_blocking(move || action(&server)).await {
+        let result = tokio::task::spawn_blocking(move || {
+            struct Running<'a>(&'a Server, &'static str);
+            impl Drop for Running<'_> {
+                fn drop(&mut self) {
+                    if let Some(notify) = &self.0.activity {
+                        notify(self.1, false);
+                    }
+                }
+            }
+            if let Some(notify) = &server.activity {
+                notify(name, true);
+            }
+            let _running = Running(&server, name);
+            action(&server)
+        })
+        .await;
+        match result {
             Ok(Ok(content)) => CallToolResult::success(content),
             Ok(Err(message)) => CallToolResult::error(vec![ContentBlock::text(message)]),
             Err(_) => CallToolResult::error(vec![ContentBlock::text("The engine crashed while running this.")]),
@@ -198,11 +238,11 @@ impl Server {
         let seconds = arguments.seconds.unwrap_or(DEFAULT_SECONDS).min(MAX_SECONDS);
         let deadline = Instant::now() + Duration::from_secs(seconds);
         let expired = || Instant::now() >= deadline;
-        let files = self.project.files()?;
+        let files = (self.model_files)(self.project.files()?);
         let path = self.project.program(&arguments.path)?;
         // A crash leaves nothing behind that the next run depends on.
         let mut service = self.service.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut outcome = service.run(&files, &path, &settings, &expired);
+        let mut outcome = service.run(&*files, &path, &settings, &expired);
         let stopped = || format!("Stopped after {seconds} seconds. Lower $fn, simplify the model, or raise `seconds`.");
         if outcome.rendered.cancelled || (outcome.aborted && expired()) {
             return Err(stopped());
@@ -236,7 +276,7 @@ impl Server {
     fn analyze(&self, path: &str) -> Result<Value, String> {
         let request = Request::Analyze { path: self.project.program(path)? };
         let mut service = self.service.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(service.handle(&self.project.files()?, &request, &|| false)?.json)
+        Ok(service.handle(&*(self.model_files)(self.project.files()?), &request, &|| false)?.json)
     }
 
     /// Syntax problems with line numbers.
@@ -353,7 +393,7 @@ impl Server {
     /// Lists the source files and the files that models can import.
     #[tool(annotations(read_only_hint = true))]
     async fn list_files(&self) -> CallToolResult {
-        self.answer(|server| {
+        self.answer("list_files", |server| {
             let root = server.project.root().to_string_lossy().into_owned();
             Ok(vec![text(&json!({ "project": root, "files": server.project.list() }))])
         })
@@ -363,7 +403,7 @@ impl Server {
     /// Reads a source file and its version, which `edit_source` needs.
     #[tool(annotations(read_only_hint = true))]
     async fn read_source(&self, Parameters(arguments): Parameters<FileArguments>) -> CallToolResult {
-        self.answer(move |server| {
+        self.answer("read_source", move |server| {
             let source = server.project.read(&arguments.path)?;
             Ok(vec![ContentBlock::text(format!("version: {}", version(&source))), ContentBlock::text(source)])
         })
@@ -373,33 +413,35 @@ impl Server {
     /// Creates or changes a source file. Returns the new version and any syntax problems.
     #[tool(annotations(destructive_hint = true, open_world_hint = false))]
     async fn edit_source(&self, Parameters(arguments): Parameters<EditArguments>) -> CallToolResult {
-        self.answer(move |server| server.edit(&arguments)).await
+        self.answer("edit_source", move |server| server.edit(&arguments)).await
     }
 
     /// Formats a source file without changing its meaning. Returns the new version.
     #[tool(annotations(destructive_hint = false, open_world_hint = false))]
     async fn format_source(&self, Parameters(arguments): Parameters<FileArguments>) -> CallToolResult {
-        self.answer(move |server| server.format(&arguments.path)).await
+        self.answer("format_source", move |server| server.format(&arguments.path)).await
     }
 
     /// Runs a file. Returns the console output and the size, volume, area and extents in mm.
     #[tool(annotations(read_only_hint = true))]
     async fn evaluate(&self, Parameters(arguments): Parameters<RunArguments>) -> CallToolResult {
-        self.answer(move |server| server.run(&arguments, |_, outcome, _| Ok(vec![text(&server.describe(outcome))])))
-            .await
+        self.answer("evaluate", move |server| {
+            server.run(&arguments, |_, outcome, _| Ok(vec![text(&server.describe(outcome))]))
+        })
+        .await
     }
 
     /// Runs a file and shows a picture of the result. Axes are drawn from the origin: X red,
     /// Y green, Z blue.
     #[tool(annotations(read_only_hint = true))]
     async fn screenshot(&self, Parameters(arguments): Parameters<PictureArguments>) -> CallToolResult {
-        self.answer(move |server| server.picture(&arguments)).await
+        self.answer("screenshot", move |server| server.picture(&arguments)).await
     }
 
     /// Lists the customizer parameters of a file with their values, ranges and choices.
     #[tool(annotations(read_only_hint = true))]
     async fn parameters(&self, Parameters(arguments): Parameters<FileArguments>) -> CallToolResult {
-        self.answer(move |server| {
+        self.answer("parameters", move |server| {
             let mut parameters = server.analyze(&arguments.path)?["parameters"].take();
             for parameter in parameters.as_array_mut().into_iter().flatten() {
                 parameter.as_object_mut().into_iter().for_each(|p| p.retain(|key, _| key != "from" && key != "to"));
@@ -412,7 +454,7 @@ impl Server {
     /// Runs a file and writes the model to a file in the project.
     #[tool(annotations(destructive_hint = true, open_world_hint = false))]
     async fn export_model(&self, Parameters(arguments): Parameters<ExportArguments>) -> CallToolResult {
-        self.answer(move |server| server.export(&arguments)).await
+        self.answer("export_model", move |server| server.export(&arguments)).await
     }
 
     /// Runs a file and lists what makes the model hard to print in 3D: open surfaces, thin walls,
@@ -420,13 +462,13 @@ impl Server {
     /// severity, the worst position, the extents, the measured value, and says what to do.
     #[tool(annotations(read_only_hint = true))]
     async fn check(&self, Parameters(arguments): Parameters<CheckArguments>) -> CallToolResult {
-        self.answer(move |server| server.find_faults(&arguments)).await
+        self.answer("check", move |server| server.find_faults(&arguments)).await
     }
 
     /// Explains the built-in modules, functions and variables of OpenSCAD.
     #[tool(annotations(read_only_hint = true))]
     async fn documentation(&self, Parameters(arguments): Parameters<DocumentationArguments>) -> CallToolResult {
-        self.answer(move |_| {
+        self.answer("documentation", move |_| {
             let Some(name) = arguments.name else {
                 let lines = REFERENCE.iter().map(|entry| format!("{} — {}", entry.signature, entry.description));
                 return Ok(vec![ContentBlock::text(lines.collect::<Vec<_>>().join("\n"))]);
@@ -451,7 +493,11 @@ impl ServerHandler for Server {}
 
 /// Serves a project over standard input and output until the client disconnects.
 pub fn serve(project: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let server = Server::new(project)?;
+    serve_stdio(Server::new(project)?)
+}
+
+/// Run a configured server until its standard input closes.
+pub fn serve_stdio(server: Server) -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let result = runtime.block_on(async {
         server.serve(rmcp::transport::stdio()).await?.waiting().await?;

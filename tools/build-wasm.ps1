@@ -4,6 +4,7 @@
 #
 # Needs Visual Studio with "C++ Clang tools for Windows", and the libc++ headers of Emscripten:
 # from the .NET workload `wasm-tools`, or any copy named in WASM_CXX_SHIM_LIBCXX_HEADERS.
+param([switch]$Editor)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 . "$PSScriptRoot\env.ps1"
@@ -43,11 +44,21 @@ Push-Location "$root\wasm"
 $generator = $env:CMAKE_GENERATOR
 $env:CMAKE_GENERATOR = 'Ninja'
 try {
-    cargo build --release
+    if ($Editor) { cargo build --manifest-path ui/Cargo.toml --release --locked } else { cargo build --release }
     if ($LASTEXITCODE) { throw 'cargo build failed.' }
 } finally {
     $env:CMAKE_GENERATOR = $generator
     Pop-Location
+}
+if ($Editor) {
+    $out = "$root\wasm\dist\editor"
+    New-Item $out -ItemType Directory -Force | Out-Null
+    wasm-bindgen --target web --no-typescript --out-dir $out "$root\target\wasm\wasm32-unknown-unknown\release\workbox_web.wasm"
+    if ($LASTEXITCODE) { throw 'wasm-bindgen failed.' }
+    Copy-Item "$root\wasm\ui\public\*" $out
+    node "$PSScriptRoot\licenses.mjs" --editor
+    if ($LASTEXITCODE) { throw 'Editor license collection failed.' }
+    return
 }
 New-Item "$root\wasm\dist" -ItemType Directory -Force | Out-Null
 Copy-Item "$root\target\wasm\wasm32-unknown-unknown\release\scad_wasm.wasm" "$root\wasm\dist\engine.wasm"

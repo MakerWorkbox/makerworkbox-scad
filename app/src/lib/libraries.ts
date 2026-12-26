@@ -1,14 +1,7 @@
 import { problemWithName } from './files.ts';
 import type { FileData } from '../host/types.ts';
 
-/** Libraries that can be added with one click. They come from jsDelivr's copy of GitHub. */
-export const catalog = [
-  { name: 'BOSL2', source: 'BelfrySCAD/BOSL2', description: 'Shapes, rounding, threads, gears and attachments' },
-  { name: 'MCAD', source: 'openscad/MCAD', description: 'Parts for mechanical designs, included with OpenSCAD' },
-  { name: 'NopSCADlib', source: 'nophead/NopSCADlib', description: 'Models of screws, motors, bearings and electronics' },
-  { name: 'threads-scad', source: 'rcolyer/threads-scad', description: 'Fast metric threads, nuts and bolts' },
-  { name: 'Round-Anything', source: 'Irev-Dev/Round-Anything', description: 'Rounded corners for polygons and extrusions' },
-] as const;
+export { default as catalog } from './library-catalog.json';
 
 const needed = /^\/(?!(examples|tests|tutorials|docs|scripts|images)\/).*\.(scad|stl|dxf|svg|ttf|otf)$/i;
 

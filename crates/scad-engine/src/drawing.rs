@@ -42,6 +42,10 @@ pub struct Drawing {
 }
 
 impl Plane {
+    /// Resolve the same sketch coordinates for viewport input and source edits.
+    pub fn on_mesh(mesh: &scad_geom::Mesh, point: Point3, normal: Point3) -> Option<Self> {
+        mesh.face_at(point, normal).map(Self::new)
+    }
     fn new((place, normal): (Point3, Point3)) -> Self {
         let [x, y, z] = normal;
         let slope = x.hypot(y);
@@ -65,7 +69,7 @@ impl Engine {
     /// The plane of the flat face at a point of the result.
     pub fn plane(&self, outcome: &Outcome, point: Point3, normal: Point3) -> Option<Plane> {
         match outcome.rendered.geometry.as_deref()? {
-            Geometry::Solid(mesh) => mesh.face_at(point, normal).map(Plane::new),
+            Geometry::Solid(mesh) => Plane::on_mesh(mesh, point, normal),
             Geometry::Flat(_) => None,
         }
     }

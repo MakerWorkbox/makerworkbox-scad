@@ -1,0 +1,21 @@
+[package]
+name = "workbox-cad-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam = "0.33"
+egui = "=0.37.0"
+egui-wgpu = "=0.37.0"
+workbox-ui = { path = "../workbox-ui" }
+workbox-viewport = { path = "../workbox-viewport" }
+workbox-viewport-gpu = { path = "../workbox-viewport-gpu" }
+scad-engine = { path = "../scad-engine" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+eframe = { version = "=0.37.0", default-features = false, features = ["wgpu","accesskit","default_fonts","x11"] }
+png = "0.18"
+pollster = "0.4"
+egui_kittest = "=0.37.0"
