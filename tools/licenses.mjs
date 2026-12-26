@@ -66,10 +66,15 @@ function addCrates(manifest, platform) {
 }
 
 const crates = new Map();
-for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin']) {
-  addCrates(join(root, 'Cargo.toml'), target);
+const editor = process.argv.includes('--editor');
+if (editor) {
+  addCrates(join(root, 'wasm/ui/Cargo.toml'), 'wasm32-unknown-unknown');
+} else {
+  for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin']) {
+    addCrates(join(root, 'Cargo.toml'), target);
+  }
+  addCrates(join(root, 'wasm/Cargo.toml'), 'wasm32-unknown-unknown');
 }
-addCrates(join(root, 'wasm/Cargo.toml'), 'wasm32-unknown-unknown');
 for (const [name, { license, folder }] of [...crates].sort(([a], [b]) => a.localeCompare(b))) add(name, license, folder);
 
 const modules = join(root, 'app/node_modules');
@@ -83,11 +88,26 @@ function addModule(name) {
   add(`${name} ${version}`, license, folder);
   Object.keys(dependencies).forEach(addModule);
 }
-Object.keys(JSON.parse(readFileSync(join(root, 'app/package.json'), 'utf8')).dependencies).forEach(addModule);
+if (!editor) Object.keys(JSON.parse(readFileSync(join(root, 'app/package.json'), 'utf8')).dependencies).forEach(addModule);
 add('Liberation fonts', 'OFL-1.1', join(root, 'crates/scad-engine/fonts'));
 
 const missing = [];
 for (const [name, licence] of withoutText) {
+  // These crates offer Apache 2.0 but do not ship its text. Use the copy in wgpu.
+  if (/^(accesskit|ecolor|eframe|egui|egui-wgpu|emath|epaint|epaint_default_fonts|profiling|spirv) /.test(name) && licence?.includes('Apache-2.0')) {
+    const apache = [...texts].find(([text]) => text.startsWith('Apache License') && text.includes('Version 2.0, January 2004'));
+    if (apache) {
+      apache[1].push(name);
+      if (name.startsWith('epaint_default_fonts ')) {
+        const fonts = join(crates.get(name).folder, 'fonts');
+        for (const file of readdirSync(fonts).filter(f => f.endsWith('.txt'))) {
+          const text = readFileSync(join(fonts, file), 'utf8').trim();
+          texts.set(text, [...(texts.get(text) ?? []), name + '/' + file]);
+        }
+      }
+      continue;
+    }
+  }
   const source = /^objc2[- ]/.test(name) ? 'objc2.txt' : elsewhere[name.split(' ')[0]];
   const own = join(root, 'tools/licenses', source ?? '');
   const text = source?.endsWith('.txt')
@@ -101,7 +121,7 @@ if (missing.length) throw Error(`Find the licence text of these, and add it to \
 const line = '='.repeat(80);
 const parts = [...texts].map(([text, names]) => `${line}\n${names.join(', ')}\n${line}\n\n${text}\n`);
 writeFileSync(
-  join(root, 'app/public/licenses.txt'),
+  join(root, editor ? 'wasm/dist/editor/licenses.txt' : 'app/public/licenses.txt'),
   `makerworkbox-scad: a CAD program for the OpenSCAD language
 Copyright (C) 2026 EEParker
 

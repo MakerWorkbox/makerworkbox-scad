@@ -1,0 +1,27 @@
+[
+  {
+    "name": "BOSL2",
+    "source": "BelfrySCAD/BOSL2",
+    "description": "Shapes, rounding, threads, gears and attachments"
+  },
+  {
+    "name": "MCAD",
+    "source": "openscad/MCAD",
+    "description": "Parts for mechanical designs, included with OpenSCAD"
+  },
+  {
+    "name": "NopSCADlib",
+    "source": "nophead/NopSCADlib",
+    "description": "Models of screws, motors, bearings and electronics"
+  },
+  {
+    "name": "threads-scad",
+    "source": "rcolyer/threads-scad",
+    "description": "Fast metric threads, nuts and bolts"
+  },
+  {
+    "name": "Round-Anything",
+    "source": "Irev-Dev/Round-Anything",
+    "description": "Rounded corners for polygons and extrusions"
+  }
+]

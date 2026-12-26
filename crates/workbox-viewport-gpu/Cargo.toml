@@ -1,0 +1,15 @@
+[package]
+name = "workbox-viewport-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui-wgpu = "=0.37.0"
+workbox-viewport = { path = "../workbox-viewport" }
+bytemuck = "1"
+egui = "=0.37.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster = "0.4"
