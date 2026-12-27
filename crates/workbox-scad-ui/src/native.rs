@@ -485,7 +485,7 @@ impl Workbench {
         self.show_hosted(
             ui,
             gpu,
-            &shell::Host { mark: logo.id(), apps: &[shell::SCAD], utilities: &[], version: env!("CARGO_PKG_VERSION") },
+            &shell::Host { thumbnail: None, mark: logo.id(), apps: &[shell::SCAD], utilities: &[], version: env!("CARGO_PKG_VERSION") },
         );
     }
     pub fn show_hosted(&mut self, ui: &mut Ui, gpu: &RenderState, host: &shell::Host<'_>) {

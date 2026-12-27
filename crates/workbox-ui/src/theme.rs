@@ -231,6 +231,11 @@ pub fn primary(label: &str) -> Button<'_> {
 
 /// Numeric grid controls use a shared border and have independent keyboard focus.
 pub fn stepper(ui: &mut Ui, label: &str, value: &mut u8, max: u8) {
+    scaled_stepper(ui, label, value, max, 1);
+}
+
+/// Store integer ticks while displaying and accepting their value in user units.
+pub fn scaled_stepper(ui: &mut Ui, label: &str, value: &mut u8, max: u8, ticks: u8) {
     let caption = ui.small(label);
     let width = ui.available_width();
     let border = ui.visuals().widgets.inactive.bg_stroke;
@@ -250,7 +255,12 @@ pub fn stepper(ui: &mut Ui, label: &str, value: &mut u8, max: u8) {
             }
             ui.add_sized(
                 [(width - 50.).max(20.), ROW],
-                egui::DragValue::new(value).range(1..=max).speed(0.05).update_while_editing(false),
+                egui::DragValue::new(value)
+                    .range(1..=max)
+                    .speed(0.05)
+                    .custom_formatter(|n, _| (n / f64::from(ticks)).to_string())
+                    .custom_parser(|s| s.parse::<f64>().ok().map(|v| v * f64::from(ticks)))
+                    .update_while_editing(false),
             )
             .labelled_by(caption.id);
             if step(ui, "+", *value < max, "Increase") {
