@@ -18,6 +18,8 @@ pub const SCAD: App = App {
 };
 
 pub struct Host<'a> {
+    /// Optional host-provided artwork for workspace thumbnails.
+    pub thumbnail: Option<fn(&Ui, &'static str, egui::Rect) -> bool>,
     pub mark: egui::TextureId,
     pub apps: &'a [App],
     pub utilities: &'a [&'static str],
@@ -78,7 +80,9 @@ fn picker(ui: &mut Ui, host: &Host<'_>, app: App) {
     );
     p.rect_filled(egui::Rect::from_min_size(rect.min + vec2(7., 0.), vec2(rect.width() - 14., 2.5)), 1., accent);
     let left = rect.left_center() + vec2(23., 0.);
-    app.icon.image(ui).tint(accent).paint_at(ui, egui::Rect::from_center_size(left, vec2(22., 22.)));
+    if !host.thumbnail.is_some_and(|paint| paint(ui, app.name, egui::Rect::from_center_size(left, vec2(32., 32.)))) {
+        app.icon.image(ui).tint(accent).paint_at(ui, egui::Rect::from_center_size(left, vec2(22., 22.)));
+    }
     let label = left + vec2(21., 0.);
     p.text(
         label,
@@ -114,8 +118,11 @@ fn picker(ui: &mut Ui, host: &Host<'_>, app: App) {
             }
             p.rect_filled(egui::Rect::from_min_size(rect.min + vec2(0., 4.), vec2(3., 40.)), 2., color);
             let center = rect.left_center() + vec2(29., 0.);
-            p.rect_filled(egui::Rect::from_center_size(center, vec2(34., 34.)), 6., color.gamma_multiply(0.16));
-            item.icon.image(ui).tint(color).paint_at(ui, egui::Rect::from_center_size(center, vec2(21., 21.)));
+            let thumb = egui::Rect::from_center_size(center, vec2(40., 40.));
+            if !host.thumbnail.is_some_and(|paint| paint(ui, item.name, thumb)) {
+                p.rect_filled(egui::Rect::from_center_size(center, vec2(34., 34.)), 6., color.gamma_multiply(0.16));
+                item.icon.image(ui).tint(color).paint_at(ui, egui::Rect::from_center_size(center, vec2(21., 21.)));
+            }
             let origin = rect.left_center() + vec2(56., 0.);
             p.text(
                 origin - vec2(0., 9.),

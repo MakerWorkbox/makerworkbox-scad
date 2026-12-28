@@ -141,6 +141,8 @@ fn edges(mesh: &Mesh, style: Style) -> Vec<[u32; 2]> {
 /// One solid per preview. Camera navigation never regenerates the mesh.
 #[derive(Default)]
 pub struct SolidView {
+    reserve_primary: bool,
+    primary_pressed: bool,
     bed: Option<[f64; 2]>,
     projection: Option<(glam::DMat4, egui::Rect)>,
     hover_pick: Option<(egui::Pos2, Option<SurfaceHit>)>,
@@ -325,6 +327,14 @@ impl SolidView {
         let p = a + t * dir;
         (t >= 0. && p.is_finite()).then_some([p.x, p.y])
     }
+    /// A host overlay owns the primary gesture this frame. Pan and zoom stay available.
+    pub fn reserve_primary(&mut self) {
+        self.reserve_primary = true;
+    }
+    /// True only when the canvas itself received the press, excluding overlaid controls.
+    pub fn primary_pressed(&self) -> bool {
+        self.primary_pressed
+    }
     pub fn hovered_surface(&self) -> Option<SurfaceHit> {
         self.hover_pick.and_then(|(_, hit)| hit)
     }
@@ -349,6 +359,8 @@ impl SolidView {
         pick: bool,
         mut tool: Option<&mut dyn Overlay>,
     ) -> Option<SurfaceHit> {
+        let reserved = std::mem::take(&mut self.reserve_primary);
+        self.primary_pressed = false;
         let mut clicked = None;
         let Some(bounds) = self.surface.as_ref().map(|surface| surface.bounds) else {
             self.hover_pick = None;
@@ -363,6 +375,8 @@ impl SolidView {
         let (id, frame) = ui.allocate_space(ui.available_size());
         let rect = model_rect(frame, tool.as_ref().is_some_and(|t| t.has_handles()));
         let response = ui.interact(rect, id, Sense::click_and_drag());
+        self.primary_pressed = ui.input(|i| i.pointer.primary_pressed())
+            && (response.is_pointer_button_down_on() || response.clicked_by(PointerButton::Primary));
         let scale = ui.ctx().pixels_per_point();
         let screen = ui.input(|i| i.viewport_rect().size()) * scale;
         let viewport = egui::epaint::ViewportInPixels::from_points(
@@ -413,14 +427,14 @@ impl SolidView {
             return None;
         };
         camera.set_orthographic(self.options.orthographic);
-        if self.pending_fit || (response.double_clicked() && tool.is_none() && !measure && !pick) {
+        if self.pending_fit || (!reserved && response.double_clicked() && tool.is_none() && !measure && !pick) {
             camera.refit(size);
             self.pending_log_zoom = 0.;
             self.pending_fit = false;
         }
         let delta = response.drag_delta();
-        if response.dragged_by(PointerButton::Primary) && tool.as_ref().is_some_and(|t| t.drawing()) {
-            // The pen consumes this drag below.
+        if response.dragged_by(PointerButton::Primary) && (reserved || tool.as_ref().is_some_and(|t| t.drawing())) {
+            // The host or pen consumes this drag.
         } else if response.dragged_by(PointerButton::Primary) {
             camera.orbit([f64::from(-delta.x) * 0.01, f64::from(-delta.y) * 0.01]);
         } else if response.dragged() {
@@ -432,7 +446,7 @@ impl SolidView {
         {
             surface.pass.set_style(self.options.style, &edges(mesh, self.options.style));
         }
-        if (measure || pick)
+        if !reserved && (measure || pick)
             && response.clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
         {

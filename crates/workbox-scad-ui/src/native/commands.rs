@@ -253,6 +253,7 @@ mod tests {
                     ui,
                     &gpu,
                     &shell::Host {
+                        thumbnail: None,
                         mark: egui::TextureId::default(),
                         apps: &[shell::SCAD],
                         utilities: &[],
