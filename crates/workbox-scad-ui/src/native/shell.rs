@@ -305,7 +305,9 @@ pub fn title(ui: &mut Ui, host: &Host<'_>, app: App, doc: &str, dirty: bool, act
                         ui.separator();
                     }
                     settings = Icon::Settings.tool(ui, "Settings · Theme and preferences").clicked();
-                    ui.label(RichText::new(format!("v{}", host.version)).weak().size(11.));
+                    if ui.available_width() >= 52. {
+                        ui.label(RichText::new(format!("v{}", host.version)).weak().size(11.));
+                    }
                 });
             });
         },
