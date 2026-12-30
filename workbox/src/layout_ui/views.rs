@@ -193,27 +193,35 @@ impl Planner {
             }
         };
         let tile = |r: Region, t: &Tile, c| {
-            if let (Some(mask), Some(h)) = (t.bin.shape, t.bin.hf) {
-                for cell in crate::hf::shape::cells(h.case, mask) {
-                    draw(cell.rect, h.height, c);
+            let height = t
+                .bin
+                .hf
+                .map_or(f64::from(t.bin.height) * 7. + 3.74, |hf| hf.height);
+            if !t.bin.rectangular()
+                && let Ok(cells) = Cells::for_tile(t)
+            {
+                for rect in cells.rectangles(plan) {
+                    draw(rect, height, c);
                 }
-                return;
+            } else {
+                draw(r.rect(t), height, c);
             }
-            draw(
-                r.rect(t),
-                t.bin
-                    .hf
-                    .map_or(f64::from(t.bin.height) * 7. + 3.74, |hf| hf.height),
-                c,
-            )
         };
-        if let (Some(mask), Some(case)) = (self.footprint, plan.case) {
-            for cell in crate::hf::shape::cells(case, mask) {
-                draw(
-                    cell.rect,
-                    case.preset().height,
-                    Color32::from_rgb(117, 255, 202),
-                );
+        if let Some(cells) = &self.footprint {
+            let height = plan.case.map_or_else(
+                || {
+                    f64::from(
+                        self.selected
+                            .filter(|_| self.bin_panel)
+                            .and_then(|i| plan.tiles.get(i))
+                            .map_or(plan.height, |t| t.bin.height),
+                    ) * 7.
+                        + 3.74
+                },
+                |case| case.preset().height,
+            );
+            for rect in cells.rectangles(plan) {
+                draw(rect, height, Color32::from_rgb(117, 255, 202));
             }
             return;
         }
@@ -344,18 +352,9 @@ impl Planner {
             }
             return Ok(());
         }
-        if let Some(mask) = &mut self.footprint
-            && p.case.is_some()
-        {
-            if x == 0 || y == 0 {
-                return Ok(());
-            }
-            let cell = crate::hf::shape::bit(section, (x - 1) / 2, (y - 1) / 2);
-            if p.blocked(self.selected.filter(|_| self.bin_panel)) & cell != 0 {
-                return Err("A bin already occupies this cell.".into());
-            }
-            *mask ^= cell;
-            return Ok(());
+        if let Some(mask) = &self.footprint {
+            let at = (section, x, y);
+            return self.paint_cell(p, at, !mask.has(at));
         }
         if self.moving {
             let i = self

@@ -316,6 +316,15 @@ impl Desktop {
                     if system != previous {
                         bin = self.history.bin_for_case(system);
                     }
+                    if !bin.grid_shape.is_empty() {
+                        ui.strong(bin.size_label());
+                        stepper(ui, "Height", &mut bin.height, 20);
+                        ui.small("Select the bin in Planner to edit its cells.");
+                        if ui.button("Use rectangular bin").clicked() {
+                            bin.grid_shape.clear();
+                        }
+                        return;
+                    }
                     if bin.hf.is_some() {
                         hf_controls(ui, &mut bin);
                         self.bin_label_controls(ui, &bin);

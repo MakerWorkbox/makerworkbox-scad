@@ -172,12 +172,6 @@ fn bin_version(
     layout: Option<&Layout>,
     interior: Option<&Layout>,
 ) -> u32 {
-    if layout.into_iter().chain(interior).any(Layout::needs_v26) {
-        return 26;
-    }
-    if layout.into_iter().chain(interior).any(Layout::has_labels) {
-        return 24;
-    }
     let mut bins = std::iter::once(bin)
         .chain(other.iter().map(|d| &d.bin))
         .chain(jobs.iter().filter_map(|j| {
@@ -193,6 +187,15 @@ fn bin_version(
                 .chain(interior)
                 .flat_map(|p| p.tiles.iter().map(|t| &t.bin)),
         );
+    if bins.clone().any(|b| !b.grid_shape.is_empty()) {
+        return 27;
+    }
+    if layout.into_iter().chain(interior).any(Layout::needs_v26) {
+        return 26;
+    }
+    if layout.into_iter().chain(interior).any(Layout::has_labels) {
+        return 24;
+    }
     if bins.clone().any(|b| b.hf.is_some_and(Hf::needs_v23)) {
         return 23;
     }
@@ -1200,6 +1203,36 @@ mod tests {
         assert!(h.baseplate_from_layout().is_err());
         assert!(h.layout_from_baseplate().is_err());
         assert_eq!(h.revision(), revision);
+    }
+
+    #[test]
+    fn grid_shape_round_trip_and_queue() {
+        let mut p = Project::default();
+        let bin = Bin {
+            grid_shape: vec![15, 15, 3, 3],
+            width: 2,
+            depth: 2,
+            ..Default::default()
+        };
+        p.layout.half_grid = [true, false];
+        p.layout.tiles = vec![crate::layout::Tile::new(0, 0, bin.clone())];
+        p.layout.reserved_cells.insert([1, 1]);
+        p.layout.validate().unwrap();
+        p.jobs = p.layout.jobs(&[]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shape.mwb");
+        for queue_only in [false, true] {
+            if queue_only {
+                p.layout = Default::default();
+            }
+            save(&path, &p).unwrap();
+            let file: FileData = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(file.version, 27);
+            assert_eq!(open(&path).unwrap(), p);
+        }
+        p.jobs.clear();
+        let file: FileData = serde_json::from_slice(&encode(&p).unwrap()).unwrap();
+        assert_ne!(file.version, 27);
     }
 
     #[test]

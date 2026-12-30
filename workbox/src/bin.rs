@@ -1,3 +1,5 @@
+#[path = "grid_shape.rs"]
+mod grid_shape;
 use rmcp::schemars::{self, JsonSchema};
 use scad_engine::{Engine, Geometry, Job, MemoryFiles};
 use serde::{Deserialize, Serialize};
@@ -178,6 +180,9 @@ impl Default for Finish {
 pub struct Bin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<u64>,
+    /// Nonrectangular Gridfinity bins. Local rows from back to front, one bit per 21 mm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grid_shape: Vec<u16>,
     /// Each set bit subtracts half a cell from the corresponding whole-cell envelope.
     #[serde(default, skip_serializing_if = "whole")]
     pub half: [bool; 2],
@@ -206,6 +211,7 @@ impl Default for Bin {
             half: [false; 2],
             half_pitch: false,
             shape: None,
+            grid_shape: Vec::new(),
             tools: None,
             hf: None,
             width: 2,
@@ -248,6 +254,7 @@ impl Bin {
         self.half = span.map(|n| n % 2 == 1);
     }
     pub fn rotate(&mut self) {
+        self.rotate_grid_shape();
         std::mem::swap(&mut self.width, &mut self.depth);
         self.half.swap(0, 1);
         std::mem::swap(&mut self.columns, &mut self.rows);
@@ -328,6 +335,9 @@ impl Bin {
     }
 
     pub fn size_label(&self) -> String {
+        if !self.grid_shape.is_empty() {
+            return format!("{} cells · {} U", self.grid_area(), self.height);
+        }
         if let Some(mask) = self.shape {
             return format!("HF · {} cells", mask.count_ones());
         }
@@ -343,6 +353,15 @@ impl Bin {
         }
     }
     pub fn export_name(&self) -> String {
+        if !self.grid_shape.is_empty() {
+            let rows = self
+                .grid_shape
+                .iter()
+                .map(|r| format!("{r:x}"))
+                .collect::<Vec<_>>()
+                .join("-");
+            return format!("Gridfinity-{}U-{rows}", self.height);
+        }
         if let Some(mask) = self.shape {
             return format!("HF {} cells-{mask:x}", mask.count_ones());
         }
@@ -353,6 +372,9 @@ impl Bin {
         }
     }
     pub fn validate(&self) -> Result<Self, String> {
+        if !self.grid_shape.is_empty() {
+            self.validate_grid_shape()?;
+        }
         if let Some(mask) = self.shape {
             crate::hf::shape::validate(self, mask)?;
             return Ok(self.clone());
@@ -525,7 +547,10 @@ impl Bin {
                 self.overrides(),
             )
         };
-        let code = if let Some(mask) = self.shape {
+        let code = if !self.grid_shape.is_empty() {
+            overrides.clear();
+            self.grid_source().into_bytes()
+        } else if let Some(mask) = self.shape {
             overrides.clear();
             crate::hf::shape::source(self.hf.unwrap().case, mask).into_bytes()
         } else if self.tools.is_some() {
@@ -660,6 +685,54 @@ mod tests {
                     .then(|| (u * a[2] + v * b[2] + w * c[2]) / area)
             })
             .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn grid_shape_solid_and_clear_notch() {
+        let mut e = Engine::default();
+        for (rows, span, feet) in [
+            (vec![15, 15, 3, 3], [4, 4], 3),
+            (vec![3, 1], [2, 2], 3),
+            (vec![7, 3, 3], [3, 3], 7),
+        ] {
+            let mut bin = Bin {
+                grid_shape: rows,
+                ..Default::default()
+            };
+            bin.set_half_units(span);
+            let orig = bin.clone();
+            for _ in 0..4 {
+                bin.rotate();
+                bin.validate().unwrap();
+            }
+            assert_eq!(bin, orig);
+            let geo = bin.render(&mut e, &|| false).unwrap();
+            let Geometry::Solid(m) = geo.as_ref() else {
+                panic!()
+            };
+            assert!(m.is_closed() && m.volume() > 0.);
+            let bounds = m.bounds().unwrap();
+            for k in 0..2 {
+                assert!((bounds.size()[k] - f64::from(span[k]) * 21. + 0.5).abs() < 0.001);
+            }
+            assert!((bounds.size()[2] - 31.74).abs() < 0.001);
+            let pitch = if span == [4, 4] { 42. } else { 21. };
+            let pads = m
+                .vertices
+                .iter()
+                .filter(|v| v[2].abs() < 0.001)
+                .map(|v| [0, 1].map(|i| ((v[i] - bounds.min[i]) / pitch).floor() as i32))
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(pads.len(), feet);
+            if span == [4, 4] {
+                // At the back edge a stacked foot must clear the lip along both tapers.
+                for (z, inset) in [(0., 3.2), (0.8, 2.4), (2.6, 2.4), (3.6, 1.4)] {
+                    assert!(top(m, -21., 42. - inset) <= 28. + z + 0.001);
+                }
+            }
+            assert!(top(m, bounds.max[0] - 9., bounds.min[1] + 9.) < 0.001);
+            assert!((top(m, bounds.min[0] + 9., bounds.max[1] - 9.) - 5.95).abs() < 0.01);
+        }
     }
 
     #[test]

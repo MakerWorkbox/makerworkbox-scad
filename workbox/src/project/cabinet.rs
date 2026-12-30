@@ -31,11 +31,14 @@ impl Cabinet {
     }
     /// The project version that covers every stored drawer and the open designs.
     pub(super) fn version(&self, open: u32) -> u32 {
-        let mut bins = self
-            .stored
-            .iter()
-            .flat_map(|(_, d)| d.layout.tiles.iter().map(|t| &t.bin));
-        let stored = if self.stored.iter().any(|(_, d)| {
+        let mut bins = self.stored.iter().flat_map(|(_, d)| {
+            std::iter::once(&d.layout)
+                .chain(d.interior.iter())
+                .flat_map(|l| l.tiles.iter().map(|t| &t.bin))
+        });
+        let stored = if bins.clone().any(|b| !b.grid_shape.is_empty()) {
+            27
+        } else if self.stored.iter().any(|(_, d)| {
             d.layout.needs_v26() || d.interior.as_ref().is_some_and(Layout::needs_v26)
         }) {
             26
@@ -189,4 +192,23 @@ fn cabinet_round_trip() {
     assert_eq!(h.project().layout, plan);
     h.drawer(Action::Switch, "Tools").unwrap();
     assert!(h.project().layout.tiles.is_empty());
+}
+
+#[test]
+fn grid_shape_in_stored_interior_alone_needs_v27() {
+    let mut cabinet = Cabinet::default();
+    let mut plan = Layout::default();
+    let mut bin = plan.new_bin(2, 2);
+    bin.grid_shape = vec![15, 15, 3, 3];
+    plan.tiles.push(crate::layout::Tile::new(0, 0, bin));
+    cabinet.stored.push((
+        "Case".into(),
+        Arc::new(Drawer {
+            interior: Some(plan),
+            layout: Layout::default(),
+            baseplate: Baseplate::default(),
+            rugged: Some(Default::default()),
+        }),
+    ));
+    assert_eq!(cabinet.version(1), 27);
 }

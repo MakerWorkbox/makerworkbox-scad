@@ -15,6 +15,8 @@ use workbox_cad_ui::{
 #[cfg(test)]
 use crate::bin::Bin;
 mod cabinet;
+mod cells;
+use cells::Cells;
 mod gestures;
 mod interior;
 mod labels;
@@ -54,7 +56,7 @@ pub struct Planner {
     split: Split,
     moving: bool,
     hf_pairs: bool,
-    footprint: Option<u64>,
+    footprint: Option<Cells>,
     resize: Option<resize::Drag>,
     bin_panel: bool,
     placement_error: Option<String>,
@@ -272,13 +274,7 @@ impl Planner {
         crate::shell::section(ui, "Place a bin");
         if let Some(case) = p.case
             && !p.legacy_hf()
-            && let Some(mask) = crate::sidebar::hf_picker::draw(
-                ui,
-                case,
-                None,
-                p.blocked(None),
-                &mut self.footprint,
-            )
+            && let Some(mask) = self.hf_picker(ui, case, None, p.blocked(None))
         {
             self.selected = Some(p.add(crate::hf::shape::tile(case, mask))?);
             self.moving = false;
@@ -312,8 +308,8 @@ impl Planner {
                     current.hf.map(|h| h.case) == p.case,
                     Button::new(if pair {
                         "Add current pair".into()
-                    } else if let Some(mask) = current.shape {
-                        format!("Add current · {} cells", mask.count_ones())
+                    } else if !current.rectangular() {
+                        format!("Add current · {}", current.size_label())
                     } else {
                         format!(
                             "Add current {} × {}",
@@ -345,17 +341,15 @@ impl Planner {
             return Ok(());
         };
 
-        if let (Some(case), Some(mask)) = (p.case, p.tiles[i].bin.shape) {
+        if !p.tiles[i].bin.rectangular() {
             crate::shell::section(ui, &p.tiles[i].bin.size_label());
             ui.text_edit_singleline(&mut p.tiles[i].name);
-            if let Some(next) = crate::sidebar::hf_picker::draw(
-                ui,
-                case,
-                Some(mask),
-                p.blocked(Some(i)),
-                &mut self.footprint,
-            ) {
-                p.tiles[i].bin.shape = Some(next);
+            if let (Some(case), Some(mask)) = (p.case, p.tiles[i].bin.shape) {
+                if let Some(next) = self.hf_picker(ui, case, Some(mask), p.blocked(Some(i))) {
+                    p.tiles[i].bin.shape = Some(next);
+                }
+            } else {
+                workbox_cad_ui::theme::stepper(ui, "Height (U)", &mut p.tiles[i].bin.height, 20);
             }
             if self.footprint.is_none()
                 && ui
@@ -619,12 +613,13 @@ impl Planner {
                 let [r, g, b] = crate::layout::tile_color(i);
                 Color32::from_rgb(r, g, b)
             };
-            if let (Some(mask), Some(h)) = (t.bin.shape, t.bin.hf) {
-                if self.footprint.is_some() && self.bin_panel && selected {
-                    continue;
-                }
-                for c in crate::hf::shape::cells(h.case, mask) {
-                    let [x, y, w, d] = c.rect;
+            if self.footprint.is_some() && self.bin_panel && selected {
+                continue;
+            }
+            if !t.bin.rectangular()
+                && let Ok(cells) = Cells::for_tile(t)
+            {
+                for [x, y, w, d] in cells.rectangles(p) {
                     paint.rect(
                         Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(1.),
                         3,
@@ -652,9 +647,8 @@ impl Planner {
                 }
             }
         }
-        if let (Some(mask), Some(case)) = (self.footprint, p.case) {
-            for c in crate::hf::shape::cells(case, mask) {
-                let [x, y, w, d] = c.rect;
+        if let Some(cells) = &self.footprint {
+            for [x, y, w, d] in cells.rectangles(p) {
                 paint.rect_filled(
                     Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(1.),
                     3,
@@ -681,9 +675,10 @@ impl Planner {
             } else {
                 ui.visuals().error_fg_color
             };
-            if let (Some(case), Some(mask)) = (p.case, t.bin.shape) {
-                for c in crate::hf::shape::cells(case, mask) {
-                    let [x, y, w, d] = c.rect;
+            if !t.bin.rectangular()
+                && let Ok(cells) = Cells::for_tile(&t)
+            {
+                for [x, y, w, d] in cells.rectangles(p) {
                     paint.rect(
                         Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(1.),
                         3,
@@ -812,6 +807,10 @@ impl Desktop {
         }
         let editing = planner.footprint.is_some();
         let canvas = crate::shell::sidebar(ui, "drawer-settings", |ui| {
+            if editing {
+                egui::ScrollArea::vertical().show(ui, |ui| planner.draft_panel(ui, &mut plan));
+                return;
+            }
             let pending = planner.pending_size(&plan);
             let switched = ui
                 .add_enabled_ui(!pending, |ui| {
@@ -851,7 +850,6 @@ impl Desktop {
             ) == 1;
             if previous_panel != planner.bin_panel {
                 planner.reserving = false;
-                planner.footprint = None;
             }
             egui::ScrollArea::vertical()
                 .id_salt(planner.bin_panel)
@@ -957,7 +955,7 @@ impl Desktop {
                     ui.checkbox(&mut planner.hf_pairs, "Half bins")
                         .on_hover_text("Click an empty cell to place two half bins. Move and resize in half-depth steps.");
                 }
-                if plan.case.is_some() && !plan.legacy_hf() {
+                if !plan.legacy_hf() {
                     planner.cell_toolbar(ui,&mut plan);
                 }
                 if ui.available_width() >= 310. {
@@ -1034,6 +1032,7 @@ impl Desktop {
                     let pocket = planner.selected.filter(|&i| {
                         current_geometry
                             && !planner.moving
+                            && planner.footprint.is_none()
                             && planner.resize.is_none()
                             && plan.tiles.get(i).is_some_and(|t| t.bin.tools.is_some())
                     });
@@ -1125,7 +1124,7 @@ impl Desktop {
 fn click_across_rotated_sections() {
     let mut p = Layout::for_case(Case::Large);
     let mut planner = Planner {
-        footprint: Some(0),
+        footprint: Some(Cells::default()),
         ..Default::default()
     };
     for (section, x, y) in [
@@ -1139,7 +1138,7 @@ fn click_across_rotated_sections() {
     ] {
         planner.choose(&mut p, section, x, y).unwrap();
     }
-    let mask = planner.footprint.unwrap();
+    let mask = planner.footprint.as_ref().unwrap().hf;
     assert_eq!(mask, (15u64 << 40) | (7 << 30));
     p.add(crate::hf::shape::tile(Case::Large, mask)).unwrap();
     assert!(planner.choose(&mut p, Section::Left, 2, 2).is_err());

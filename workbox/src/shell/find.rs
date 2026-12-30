@@ -235,7 +235,7 @@ impl Desktop {
         let unavailable = tab == Tab::Bins && {
             let bin = self.history.bin();
             title != "Dimensions"
-                && (bin.shape.is_some()
+                && (!bin.rectangular()
                     || (title == "Base and rim" && bin.hf.is_some())
                     || (bin.tools.is_some() && title != "Base and rim"))
         };

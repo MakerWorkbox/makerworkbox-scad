@@ -44,7 +44,7 @@ impl<'a> Regions<'a> {
 
     pub(super) fn at(&self, p: [f64; 3]) -> Target {
         let b = self.bin;
-        if b.shape.is_some() {
+        if !b.rectangular() {
             return Target::Dimensions;
         }
         let axis = b.finish.axis();

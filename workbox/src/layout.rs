@@ -128,7 +128,7 @@ impl Tile {
     pub fn contains(&self, x: u8, y: u8) -> bool {
         let [left, top] = self.start();
         let [w, d] = self.span();
-        x >= left && y >= top && x - left < w && y - top < d
+        x >= left && y >= top && x - left < w && y - top < d && self.bin.grid_bit(x - left, y - top)
     }
 }
 
@@ -335,6 +335,7 @@ impl Layout {
                     && b > 0
                     && a <= cols * 2
                     && b <= rows * 2
+                    && tile.contains(a, b)
                     && self.reserved_cells.contains(&[(a - 1) / 2, (b - 1) / 2])
             })
         })
@@ -360,6 +361,9 @@ impl Layout {
             .map(|t| {
                 if let Some(mask) = t.bin.shape {
                     return f64::from(mask.count_ones());
+                }
+                if !t.bin.grid_shape.is_empty() {
+                    return t.bin.grid_area();
                 }
                 let [w, d] = t.bin.units();
                 w * d
@@ -512,6 +516,9 @@ impl Layout {
             let [left, top] = t.start();
             for x in left..left + w {
                 for y in top..top + d {
+                    if !t.contains(x, y) {
+                        continue;
+                    }
                     if std::mem::replace(
                         &mut taken[t.section as usize][x as usize][y as usize],
                         true,
@@ -627,9 +634,12 @@ impl Layout {
                     if Self::inside(&tile, [lo, hi])
                         && !self.overlaps_reserved(&tile)
                         && !self.tiles.iter().any(|t| {
-                            if t.bin.shape.is_some() {
-                                return (x..x + w)
-                                    .any(|a| (y..y + d).any(|b| t.covers(tile.section, a, b)));
+                            if !t.bin.rectangular() || !tile.bin.rectangular() {
+                                return (x..x + w).any(|a| {
+                                    (y..y + d).any(|b| {
+                                        tile.contains(a, b) && t.covers(tile.section, a, b)
+                                    })
+                                });
                             }
                             let [tw, td] = t.span();
                             let [tx, ty] = t.start();
@@ -712,17 +722,22 @@ impl Layout {
                 for &i in order {
                     let tile = &mut p.tiles[i];
                     let [width, depth] = tile.span();
-                    let mask = (1u32 << width) - 1;
+                    let row_mask = |i: usize| {
+                        tile.bin
+                            .grid_shape
+                            .get(i)
+                            .map_or((1u32 << width) - 1, |&row| u32::from(row))
+                    };
                     let mut found = false;
                     for y in (0..=2 * d - depth).step_by(dy) {
                         let rows = &mut used[y as usize..(y + depth) as usize];
-                        let blocked = rows.iter().fold(0, |a, b| a | b);
-                        if let Some(x) = (0..=2 * w - width)
-                            .step_by(dx)
-                            .find(|x| blocked & (mask << x) == 0)
-                        {
-                            for row in rows {
-                                *row |= mask << x;
+                        if let Some(x) = (0..=2 * w - width).step_by(dx).find(|x| {
+                            rows.iter()
+                                .enumerate()
+                                .all(|(i, row)| row & (row_mask(i) << x) == 0)
+                        }) {
+                            for (i, row) in rows.iter_mut().enumerate() {
+                                *row |= row_mask(i) << x;
                             }
                             tile.set_start([x + 1, y + 1]);
                             found = true;

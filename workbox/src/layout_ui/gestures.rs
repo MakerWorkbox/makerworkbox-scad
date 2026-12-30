@@ -17,12 +17,12 @@ pub(super) struct Gesture {
 
 #[derive(Default)]
 pub(super) struct Draft {
-    target: Option<(Case, Option<(usize, u64)>)>,
-    steps: Vec<u64>,
+    target: Option<(Option<Case>, Option<(usize, Cells)>)>,
+    steps: Vec<Cells>,
     index: usize,
 }
 
-fn bit((section, x, y): Cell) -> u64 {
+pub(super) fn bit((section, x, y): Cell) -> u64 {
     if x == 0 || y == 0 {
         return 0;
     }
@@ -108,17 +108,16 @@ impl Planner {
         Some(pt)
     }
     pub(super) fn track_cells(&mut self, p: &Layout) {
-        let Some(mask) = self.footprint else {
+        let Some(mask) = &self.footprint else {
             self.draft = Draft::default();
             return;
         };
         let edited = self
             .selected
             .filter(|_| self.bin_panel)
-            .and_then(|i| Some((i, p.tiles.get(i)?.bin.shape?)));
-        let target = p.case.map(|case| (case, edited));
-        if target.is_none()
-            || (self.bin_panel && edited.is_none())
+            .and_then(|i| Some((i, Cells::for_tile(p.tiles.get(i)?).ok()?)));
+        let target = Some((p.case, edited.clone()));
+        if (self.bin_panel && edited.is_none())
             || (self.draft.target.is_some() && self.draft.target != target)
         {
             self.draft = Draft::default();
@@ -128,18 +127,18 @@ impl Planner {
             return;
         }
         self.draft.target = target;
-        if self.drag.is_none() && self.draft.steps.get(self.draft.index) != Some(&mask) {
+        if self.drag.is_none() && self.draft.steps.get(self.draft.index) != Some(mask) {
             self.draft.steps.truncate(self.draft.index + 1);
             if self.draft.steps.len() == 100 {
                 self.draft.steps.remove(0);
             }
-            self.draft.steps.push(mask);
+            self.draft.steps.push(mask.clone());
             self.draft.index = self.draft.steps.len() - 1;
         }
     }
 
     pub(crate) fn cell_history(&self) -> Option<(bool, bool)> {
-        self.footprint.map(|_| {
+        self.footprint.as_ref().map(|_| {
             (
                 self.drag.is_some() || self.draft.index > 0,
                 self.draft.index + 1 < self.draft.steps.len(),
@@ -160,7 +159,7 @@ impl Planner {
             }
         }
         if let Some(mask) = self.draft.steps.get(self.draft.index) {
-            self.footprint = Some(*mask);
+            self.footprint = Some(mask.clone());
         }
         self.placement_error = None;
         true
@@ -180,20 +179,21 @@ impl Planner {
         ui.ctx().request_repaint();
     }
 
-    fn apply_cells(&mut self, p: &mut Layout, mask: u64) -> Result<(), String> {
+    pub(super) fn apply_cells(&mut self, p: &mut Layout, mask: Cells) -> Result<(), String> {
         let mut trial = p.clone();
-        if self.bin_panel {
-            let t = self
+        let index = if self.bin_panel {
+            let i = self
                 .selected
-                .and_then(|i| trial.tiles.get_mut(i))
-                .filter(|t| t.bin.shape.is_some())
-                .ok_or("Select a custom bin.")?;
-            t.bin.shape = Some(mask);
-            trial.validate()?;
+                .filter(|&i| i < p.tiles.len())
+                .ok_or("Select a bin.")?;
+            trial.tiles[i] = mask.tile(p, Some(&p.tiles[i]))?;
+            i
         } else {
-            let case = p.case.ok_or("Choose an HF case.")?;
-            self.selected = Some(trial.add(shape::tile(case, mask))?);
-        }
+            trial.tiles.push(mask.tile(p, None)?);
+            trial.tiles.len() - 1
+        };
+        trial.validate()?;
+        self.selected = Some(index);
         *p = trial;
         self.reveal_editor = true;
         self.footprint = None;
@@ -202,7 +202,8 @@ impl Planner {
     }
 
     pub(super) fn cell_toolbar(&mut self, ui: &mut Ui, p: &mut Layout) {
-        if let Some(mask) = self.footprint {
+        if let Some(mask) = self.footprint.as_ref() {
+            let count = mask.area();
             if ui
                 .button(if self.bin_panel {
                     "Apply footprint"
@@ -211,28 +212,33 @@ impl Planner {
                 })
                 .clicked()
             {
-                self.placement_error = self.apply_cells(p, mask).err();
+                self.placement_error = self.apply_cells(p, mask.clone()).err();
             }
             if ui.button("Cancel edit").clicked() {
                 self.footprint = None;
                 self.placement_error = None;
                 self.drag = None;
             }
-            ui.label(format!("{} cells", mask.count_ones()));
+            ui.label(format!("{count} cells"));
         } else {
-            if let Some(mask) = self
-                .selected
-                .and_then(|i| p.tiles.get(i))
-                .and_then(|t| t.bin.shape)
-                && ui.button("Edit cells").clicked()
+            if let Some(tile) = self.selected.and_then(|i| p.tiles.get(i))
+                && ui
+                    .button("Edit cells")
+                    .on_hover_text("Add or remove cells from the selected bin.")
+                    .clicked()
             {
-                self.bin_panel = true;
-                self.footprint = Some(mask);
-                self.start_cells(ui);
+                match Cells::for_tile(tile) {
+                    Ok(cells) => {
+                        self.bin_panel = true;
+                        self.footprint = Some(cells);
+                        self.start_cells(ui);
+                    }
+                    Err(e) => self.placement_error = Some(e),
+                }
             }
             if ui.button("Custom bin").clicked() {
                 self.bin_panel = false;
-                self.footprint = Some(0);
+                self.footprint = Some(Cells::default());
                 self.start_cells(ui);
             }
         }
@@ -253,7 +259,7 @@ impl Planner {
     ) -> Option<(usize, Rect)> {
         let i = self.selected?;
         let tile = p.tiles.get(i)?;
-        (!self.moving && !self.reserving && self.footprint.is_none() && tile.bin.shape.is_none())
+        (!self.moving && !self.reserving && self.footprint.is_none() && tile.bin.rectangular())
             .then(|| (i, bounds(tile)))
     }
 
@@ -331,8 +337,8 @@ impl Planner {
             let action = if let Some((i, edge)) = grip(pos) {
                 Some(Action::Resize(i, edge, pos))
             } else if let Some(at @ (s, x, y)) = pick(pos) {
-                if let Some(mask) = self.footprint {
-                    Some(Action::Paint(mask & bit(at) == 0, pos))
+                if let Some(mask) = &self.footprint {
+                    Some(Action::Paint(!mask.has(at), pos))
                 } else if let Some([sx, sy]) = self.move_snap(p, hit(at), (s, x, y)) {
                     Some(Action::Place((s, sx, sy), hit(at)))
                 } else {
@@ -367,16 +373,17 @@ impl Planner {
         };
         let done = response.drag_stopped();
         if let Action::Paint(add, last) = drag.action {
-            if let Some(mask) = self.footprint.as_mut() {
-                let blocked = p.blocked(self.selected.filter(|_| self.bin_panel));
+            if self.footprint.is_some() {
                 let n = (pos.distance(last) / 2.).ceil().clamp(1., 4096.) as usize;
+                let mut previous = None;
+                self.placement_error = None;
                 for j in 0..=n {
-                    if let Some(at) = pick(last.lerp(pos, j as f32 / n as f32)) {
-                        let b = bit(at) & !blocked;
-                        if add {
-                            *mask |= b;
-                        } else {
-                            *mask &= !b;
+                    if let Some(at) = pick(last.lerp(pos, j as f32 / n as f32))
+                        && previous != Some(at)
+                    {
+                        previous = Some(at);
+                        if let Err(e) = self.paint_cell(p, at, add) {
+                            self.placement_error = Some(e);
                         }
                     }
                 }
@@ -414,9 +421,9 @@ impl Planner {
                     if let Some(i) = index {
                         indices.push(i);
                         let t = &p.tiles[i];
-                        if t.bin.shape.is_none()
+                        if t.bin.rectangular()
                             && let Some(j) = p.tiles.iter().position(|other| {
-                                other.bin.shape.is_none()
+                                other.bin.rectangular()
                                     && other.covers(s, a, b)
                                     && other.bin.half_units() == t.bin.half_units()
                             })
@@ -539,6 +546,55 @@ mod tests {
     }
 
     #[test]
+    fn extend_rectangles_and_reselect_each_arm() {
+        use egui_kittest::kittest::Queryable;
+        for mut p in [Layout::default(), Layout::for_case(Case::Large)] {
+            p.tiles.clear();
+            let mut original = Tile::new(0, 0, p.new_bin(2, 1));
+            original.name = "Bits".into();
+            p.tiles.push(original);
+            p.tiles.push(Tile::new(1, 1, p.new_bin(1, 1)));
+            p.validate().unwrap();
+            let mut h = Harness::builder()
+                .with_context_setup(crate::shell::fonts)
+                .build_ui_state(
+                    |ui, (pl, p)| {
+                        pl.track_cells(p);
+                        pl.cell_toolbar(ui, p);
+                    },
+                    (
+                        Planner {
+                            selected: Some(0),
+                            ..Default::default()
+                        },
+                        p,
+                    ),
+                );
+            h.run();
+            h.get_by_label("Edit cells").click();
+            h.run();
+            let (pl, p) = h.state_mut();
+            pl.choose(p, Section::Main, 1, 3).unwrap();
+            assert!(!p.tiles[0].covers(Section::Main, 1, 3));
+            h.run();
+            h.get_by_label("Apply footprint").click();
+            h.run();
+            let (pl, p) = h.state_mut();
+            assert_eq!(pl.placement_error, None);
+            assert_eq!(p.tiles.len(), 2);
+            assert_eq!(p.tiles[0].name, "Bits");
+            assert_eq!(p.used_cells(), 4.);
+            for (x, y) in [(1, 3), (3, 1), (1, 1)] {
+                pl.choose(p, Section::Main, 3, 3).unwrap();
+                assert_eq!(pl.selected, Some(1));
+                pl.choose(p, Section::Main, x, y).unwrap();
+                assert_eq!(pl.selected, Some(0));
+            }
+            p.validate().unwrap();
+        }
+    }
+
+    #[test]
     fn move_l_shape_by_second_cell() {
         let mut p = Layout::for_case(Case::Large);
         p.add(shape::tile(Case::Large, 1027)).unwrap();
@@ -555,25 +611,25 @@ mod tests {
         let mut p = Layout::for_case(Case::Large);
         p.add(shape::tile(Case::Large, 3)).unwrap();
         let mut pl = Planner {
-            footprint: Some(3),
+            footprint: Some(3.into()),
             bin_panel: true,
             selected: Some(0),
             ..Default::default()
         };
         pl.track_cells(&p);
-        pl.footprint = Some(7);
+        pl.footprint = Some(7.into());
         p.tiles[0].name = "Bits".into();
         pl.track_cells(&p);
-        assert_eq!(pl.footprint, Some(7));
+        assert_eq!(pl.footprint, Some(7.into()));
         assert!(pl.undo_cells(false));
         assert_eq!(pl.cell_history(), Some((false, true)));
-        assert_eq!(pl.footprint, Some(3));
+        assert_eq!(pl.footprint, Some(3.into()));
         assert!(pl.undo_cells(true));
         assert_eq!(pl.cell_history(), Some((true, false)));
-        assert_eq!(pl.footprint, Some(7));
-        assert!(pl.apply_cells(&mut p, 5).is_err());
+        assert_eq!(pl.footprint, Some(7.into()));
+        assert!(pl.apply_cells(&mut p, 5.into()).is_err());
         assert_eq!(p.tiles[0].bin.shape, Some(3));
-        pl.apply_cells(&mut p, 7).unwrap();
+        pl.apply_cells(&mut p, 7.into()).unwrap();
         assert_eq!(p.tiles[0].name, "Bits");
         assert_eq!(p.tiles[0].bin.shape, Some(7));
     }
@@ -641,16 +697,16 @@ mod tests {
         let c = center(&p, 4., 0.);
         let (pl, p) = drag(
             Planner {
-                footprint: Some(0),
+                footprint: Some(0.into()),
                 ..Default::default()
             },
             p,
             a,
             b,
         );
-        assert_eq!(pl.footprint, Some(62));
+        assert_eq!(pl.footprint, Some(62.into()));
         let (pl, p) = drag(pl, p, b, c);
-        assert_eq!(pl.footprint, Some(14));
+        assert_eq!(pl.footprint, Some(14.into()));
         assert!(p.tiles.is_empty());
     }
 }
