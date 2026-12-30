@@ -174,6 +174,13 @@ impl Planner {
         self.placement_error = None;
         true
     }
+    pub(crate) fn cancel_cells(&mut self) {
+        self.footprint = None;
+        self.draft = Draft::default();
+        self.drag = None;
+        self.placement_error = None;
+    }
+
     pub(super) fn start_cells(&mut self, ui: &Ui) {
         self.draft = Draft::default();
         self.reserving = false;
@@ -225,9 +232,7 @@ impl Planner {
                 self.placement_error = self.apply_cells(p, mask.clone()).err();
             }
             if ui.button("Cancel edit").clicked() {
-                self.footprint = None;
-                self.placement_error = None;
-                self.drag = None;
+                self.cancel_cells();
             }
             ui.label(format!("{count} cells"));
         } else {

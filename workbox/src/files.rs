@@ -367,7 +367,10 @@ impl Desktop {
             {
                 return false;
             }
-            if self.queue_pending() || self.history.dirty() || ctx.memory(|m| m.focused().is_some())
+            if self.queue_pending()
+                || self.history.dirty()
+                || self.planner.cell_history().is_some()
+                || ctx.memory(|m| m.focused().is_some())
             {
                 blur(ctx);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -520,6 +523,8 @@ impl Desktop {
                 }
                 if self.planner.cell_history().is_none() {
                     self.planner.clear_selection();
+                } else {
+                    self.planner.plate_resized();
                 }
                 self.error = None;
                 self.restore_builder(ctx);
@@ -538,7 +543,34 @@ impl Desktop {
             }
         }
         if let Some(action) = self.files.pending.take() {
-            if self.queue_pending() && !matches!(action, Action::Undo | Action::Redo) {
+            if self.planner.cell_history().is_some()
+                && !matches!(action, Action::Undo | Action::Redo)
+            {
+                // The draft is outside project history. Resolve it before asking
+                // about other unsaved work or running a file command.
+                let response =
+                    egui::Modal::new(egui::Id::unique("project-cell-draft")).show(ctx, |ui| {
+                        ui.set_max_width(430.);
+                        ui.heading("Finish editing cells?");
+                        ui.label("Apply the footprint in Planner to keep your changes.");
+                        ui.label("Discarding removes only the current cell edits.");
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Return to Planner").clicked() {
+                                crate::shell::navigate(ctx, Tab::Layout);
+                                ui.close();
+                            }
+                            if ui.button("Discard cell edits").clicked() {
+                                self.planner.cancel_cells();
+                            }
+                            if ui.button("Cancel").clicked() {
+                                ui.close();
+                            }
+                        });
+                    });
+                if !response.should_close() {
+                    self.files.pending = Some(action);
+                }
+            } else if self.queue_pending() && !matches!(action, Action::Undo | Action::Redo) {
                 let response =
                     egui::Modal::new(egui::Id::unique("pending-queue")).show(ctx, |ui| {
                         ui.set_max_width(400.);

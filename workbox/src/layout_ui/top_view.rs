@@ -244,6 +244,48 @@ pub(super) fn draw(
     }
 }
 
+/// Put the name and controls on a filled row so they never cover a neighbour in a notch.
+pub(super) fn shape_badge(
+    ui: &Ui,
+    paint: &egui::Painter,
+    t: &Tile,
+    patches: &mut [Rect],
+) -> Option<Rect> {
+    patches.sort_by(|a, b| {
+        a.top()
+            .total_cmp(&b.top())
+            .then(a.left().total_cmp(&b.left()))
+    });
+    let mut row = *patches.first()?;
+    let mut best = row;
+    for &patch in &patches[1..] {
+        if (row.top() - patch.top()).abs() < 0.01
+            && (row.bottom() - patch.bottom()).abs() < 0.01
+            && (row.right() - patch.left()).abs() < 0.01
+        {
+            row = row.union(patch);
+        } else {
+            row = patch;
+        }
+        if row.width() > best.width() {
+            best = row;
+        }
+    }
+    if !t.name.is_empty() && best.height() > 18. {
+        let text = paint.layout_no_wrap(
+            t.name.clone(),
+            FontId::proportional(12.),
+            ui.visuals().strong_text_color(),
+        );
+        let badge = Rect::from_center_size(best.center(), text.size() + vec2(8., 3.));
+        if badge.width() < best.width() - 2. {
+            paint.rect_filled(badge, 4, ui.visuals().panel_fill.gamma_multiply(0.9));
+            paint.galley(badge.min + vec2(4., 1.5), text, ui.visuals().text_color());
+        }
+    }
+    (best.width() >= 60. && best.height() >= 32.).then(|| best.shrink(2.))
+}
+
 pub(super) enum Action {
     Customize,
     Delete,

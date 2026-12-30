@@ -620,7 +620,7 @@ impl Planner {
             if self.footprint.is_some() && self.bin_panel && selected {
                 continue;
             }
-            if !t.bin.rectangular()
+            let r = if !t.bin.rectangular()
                 && let Ok(cells) = Cells::for_tile(t)
             {
                 let rects = cells.rectangles(p);
@@ -629,14 +629,14 @@ impl Planner {
                 } else {
                     0.45
                 };
-                let fill = color.gamma_multiply(tint);
-                let fill = Color32::from_rgb(fill.r(), fill.g(), fill.b());
-                for &[x, y, w, d] in &rects {
-                    paint.rect_filled(
-                        Rect::from_min_max(point(x, y), point(x + w, y + d)),
-                        0,
-                        fill,
-                    );
+                let mut patches = rects
+                    .iter()
+                    .map(|&[x, y, w, d]| Rect::from_min_max(point(x, y), point(x + w, y + d)))
+                    .collect::<Vec<_>>();
+                for fill in [ui.visuals().panel_fill, color.gamma_multiply(tint)] {
+                    for &patch in &patches {
+                        paint.rect_filled(patch, 0, fill);
+                    }
                 }
                 for edge in Cells::outline(&rects) {
                     paint.line_segment(
@@ -644,9 +644,14 @@ impl Planner {
                         Stroke::new(if selected { 2. } else { 1. }, color),
                     );
                 }
-                continue;
-            }
-            top_view::draw(ui, &paint, t, r, color, selected);
+                let Some(band) = top_view::shape_badge(ui, &paint, t, &mut patches) else {
+                    continue;
+                };
+                band
+            } else {
+                top_view::draw(ui, &paint, t, r, color, selected);
+                r
+            };
             if !self.moving
                 && !self.reserving
                 && hovered == Some(i)
@@ -989,13 +994,12 @@ impl Desktop {
             planner.start_cells(ui);
         }
         if !ui.ctx().egui_wants_keyboard_input()
+            && ui.ctx().memory(|m| m.top_modal_layer().is_none())
             && !egui::Popup::is_any_open(ui.ctx())
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             planner.moving = false;
-            planner.footprint = None;
-            planner.drag = None;
-            planner.placement_error = None;
+            planner.cancel_cells();
         }
         canvas.show(ui, |ui| {
             let [cols, rows] = plan.grid();

@@ -498,6 +498,7 @@ pub(super) fn capture(
         .layout
         .tiles
         .push(layout::Tile::new(2, 2, blank.layout.new_bin(1, 1)));
+    blank.layout.tiles[0].name = "Bits".into();
     h.state_mut().history.load(blank.clone());
     h.state_mut().planner = layout_ui::Planner::default().with_split(true);
     h.run_steps(6);
@@ -543,6 +544,23 @@ pub(super) fn capture(
     h.run_steps(4);
     assert!(h.query_by_label("Block cells").is_none());
     click_cell!(1., 2.);
+    assert!(!h.state().history.dirty());
+    h.state_mut().files.pending = Some(files::Action::New);
+    h.run_steps(4);
+    h.get_by_label("Return to Planner");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(5);
+    assert!(
+        h.state().planner.cell_history().is_some(),
+        "Escape discarded the bin edit"
+    );
+    assert_eq!(h.state().history.project(), &blank);
+    assert!(h.state().files.pending.is_none());
+    h.state_mut().files.pending = Some(files::Action::New);
+    h.run_steps(4);
+    h.get_by_label("Return to Planner").click();
+    h.run_steps(5);
+    assert!(h.state().planner.cell_history().is_some());
     h.get_by_label("Apply footprint").click();
     h.run_steps(5);
     assert_eq!(
