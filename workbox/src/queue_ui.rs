@@ -15,6 +15,7 @@ pub struct QueueView {
     generation: u64,
     requested: Option<(u64, usize)>,
     pub(crate) page: usize,
+    shown: Option<usize>,
     pub packed: Option<Arc<Batch>>,
     pub saving: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     saved: Option<String>,
@@ -31,6 +32,7 @@ impl QueueView {
             generation: 0,
             requested: None,
             page: 0,
+            shown: None,
             packed: None,
             saving: None,
             saved: None,
@@ -294,9 +296,6 @@ impl Desktop {
             q.generation += 1;
             q.mesh = None;
             q.metrics = None;
-            if q.requested.is_some_and(|(_, page)| page != q.page) {
-                q.view.fit();
-            }
             q.requested = Some(key);
             let project = self.history.project();
             q.failure = None;
@@ -329,6 +328,10 @@ impl Desktop {
                     if let Geometry::Solid(m) = mesh.as_ref() {
                         q.metrics = Some(m.into());
                     }
+                    if q.shown.is_some_and(|page| page != q.page) {
+                        q.view.fit();
+                    }
+                    q.shown = Some(q.page);
                     q.mesh = Some(mesh);
 
                     Ok(())

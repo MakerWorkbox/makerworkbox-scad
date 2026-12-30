@@ -541,7 +541,16 @@ impl Desktop {
         });
     }
 
-    fn activate_part(&mut self, d: Design) {
+    fn activate_part(&mut self, mut d: Design) {
+        if let Some(old) = &mut self.custom
+            && old.displayed
+            && let (Some(a), Some(b)) = (&old.project_model, &d.project_model)
+            && a.id == b.id
+        {
+            d.view = std::mem::take(&mut old.view);
+            d.displayed = true;
+            old.displayed = false;
+        }
         if let Some(previous) = self.custom.replace(d)
             && previous.queue_requested
         {
@@ -583,11 +592,14 @@ impl Desktop {
         if active != model {
             match Design::restore_model(ctx, model) {
                 Ok(mut d) => {
-                    d.replacing = self.custom.as_mut().and_then(|old| old.replacing.take());
+                    if let Some(old) = &mut self.custom {
+                        old.queue_requested = false;
+                        d.replacing = old.replacing.take();
+                    }
                     if d.replacing.is_some() {
                         d.schedule(true);
                     }
-                    self.custom = Some(d);
+                    self.activate_part(d);
                 }
                 Err(e) => {
                     self.custom = None;
@@ -989,8 +1001,13 @@ impl Desktop {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
             if d.displayed {
-                let current = d.ready() || d.error.is_some();
-                shell::model_preview(ui, &mut self.editor, &mut d.view, current);
+                if !d.ready() && !d.running && d.due.is_none() {
+                    ui.small("Previous preview");
+                    self.editor.previous_view(ui, &mut d.view);
+                } else {
+                    let current = d.ready();
+                    shell::model_preview(ui, &mut self.editor, &mut d.view, current);
+                }
             } else {
                 ui.centered_and_justified(|ui| {
                     ui.label(if d.running || d.due.is_some() {

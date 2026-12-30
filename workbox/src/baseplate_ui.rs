@@ -15,6 +15,7 @@ use workbox_cad_ui::{
 #[derive(Default)]
 pub struct Plates {
     pub selected: Option<usize>,
+    shown: Option<usize>,
     peel: bool,
     worker: Option<Preview>,
     requested: Option<(u64, Option<usize>, bool)>,
@@ -243,12 +244,6 @@ impl Desktop {
             state.generation += 1;
             worker.cancel(state.generation);
             state.mesh = None;
-            if state
-                .requested
-                .is_some_and(|(_, segment, _)| segment != state.selected)
-            {
-                state.view.fit();
-            }
             state.requested = Some(key);
             state.failure = plan
                 .and_then(|mut parts| {
@@ -272,6 +267,10 @@ impl Desktop {
                         frame.wgpu_render_state().ok_or("GPU unavailable.")?,
                         g.clone(),
                     )?;
+                    if state.shown != state.selected {
+                        state.view.fit();
+                    }
+                    state.shown = state.selected;
                     state.mesh = Some(g);
                     Ok(())
                 })

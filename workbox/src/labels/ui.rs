@@ -987,10 +987,19 @@ impl Desktop {
                 if self.capture.is_some() {
                     self.error = Some(msg.clone());
                 }
+                if state.view.has_model() {
+                    ui.small("Previous preview");
+                    self.editor.previous_view(ui, &mut state.view);
+                }
                 return;
             }
             let Some(batch) = state.packed.as_ref() else {
-                ui.spinner();
+                if state.view.has_model() {
+                    ui.add_enabled_ui(false, |ui| state.print_actions(ui, state.page + 1));
+                    crate::shell::model_preview(ui, &mut self.editor, &mut state.view, false);
+                } else {
+                    ui.spinner();
+                }
                 return;
             };
             let count = batch.count();
@@ -1028,6 +1037,9 @@ impl Desktop {
             state.page = page;
             if state.page != state.requested_page {
                 ui.ctx().request_repaint();
+                if state.view.has_model() {
+                    self.editor.previous_view(ui, &mut state.view);
+                }
                 return;
             }
             let multicolor = state.request.as_ref().is_some_and(|(jobs, _, _)| {
