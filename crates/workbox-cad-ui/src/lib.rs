@@ -446,7 +446,8 @@ impl SolidView {
         {
             surface.pass.set_style(self.options.style, &edges(mesh, self.options.style));
         }
-        if !reserved && (measure || pick)
+        if !reserved
+            && (measure || pick)
             && response.clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
         {

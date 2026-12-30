@@ -4,7 +4,9 @@ mod highlight;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 mod parameter;
-pub use parameter::{field as parameter_field, parameter_list, readable as parameter_label, source as parameter_source};
+pub use parameter::{
+    field as parameter_field, parameter_list, readable as parameter_label, source as parameter_source,
+};
 mod search;
 mod typing;
 use egui::{
