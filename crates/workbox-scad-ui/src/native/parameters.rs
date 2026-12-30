@@ -77,6 +77,26 @@ impl Customizer {
 }
 
 impl Workbench {
+    /// Apply overrides to the preview without rewriting source. The host must first validate ranges, vector sizes and choices against the same document.
+    pub fn preview_parameters(&mut self, values: &BTreeMap<String, Literal>) -> Result<(), String> {
+        let doc = self.workspace.target_mut();
+        doc.custom.refresh(doc.editor.source());
+        for (name, value) in values {
+            if !doc
+                .custom
+                .params
+                .iter()
+                .any(|p| p.name == *name && std::mem::discriminant(&p.default) == std::mem::discriminant(value))
+            {
+                return Err(format!("Check the parameter {name} in the current source."));
+            }
+        }
+        doc.custom.values.clone_from(values);
+        self.controls.nav.hidden.clear();
+        self.schedule(Duration::ZERO);
+        Ok(())
+    }
+
     pub(super) fn customizer(&mut self, ui: &mut Ui) {
         self.parameter_panel(ui, false);
     }
@@ -168,4 +188,18 @@ fn first_edit_keeps_controls_in_place() {
     h.get_by_label("Reset all").click();
     h.run();
     assert!(h.state_mut().workspace.target_mut().custom.overrides().is_empty());
+}
+
+#[test]
+fn preview_handoff_does_not_edit_code() {
+    let mut w = Workbench::new(egui::Context::default());
+    let source = "width=2; cube(width);";
+    w.set_source(source.into());
+    let values = BTreeMap::from([("width".into(), Literal::Number(6.))]);
+    w.preview_parameters(&values).unwrap();
+    let model = w.current_model().unwrap();
+    assert_eq!(model.values, &values);
+    assert_eq!(model.buffers[&model.entry], source.as_bytes());
+    assert!(w.preview_parameters(&BTreeMap::from([("width".into(), Literal::Bool(true))])).is_err());
+    assert_eq!(w.current_model().unwrap().values, &values);
 }

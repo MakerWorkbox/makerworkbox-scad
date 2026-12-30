@@ -12,6 +12,7 @@ pub(super) mod symbols;
 
 /// Source buffers for one open model. Names are relative to the editor project.
 pub struct EditorModel<'a> {
+    pub document: u64,
     pub root: Option<&'a Path>,
     pub entry: String,
     pub buffers: BTreeMap<String, &'a [u8]>,
@@ -127,8 +128,8 @@ impl Workspace {
         doc.custom.invalidate();
         doc.custom.refresh(doc.editor.source());
         let doc = &self.docs[index];
-        if !source(doc.name()) || !doc.custom.has_parameters() {
-            return Err("Select a SCAD file with parameters.".into());
+        if !source(doc.name()) {
+            return Err("Select a SCAD file.".into());
         }
         let mut buffers = BTreeMap::new();
         let (root, entry) = if let Some(path) = &doc.path {
@@ -144,7 +145,7 @@ impl Workspace {
             buffers.insert(doc.name().to_owned(), doc.editor.source().as_bytes());
             (None, doc.name().to_owned())
         };
-        Ok(EditorModel { root, entry, buffers, values: doc.custom.values() })
+        Ok(EditorModel { document: doc.editor.document, root, entry, buffers, values: doc.custom.values() })
     }
 
     pub fn main(&self) -> usize {
@@ -443,9 +444,45 @@ impl Workbench {
         self.workspace.customizer_models()
     }
 
-    /// Borrow a model returned by customizer_models without changing the selected or pinned tab.
+    /// Borrow any SCAD file by tab index, including files without parameters. Leave the selection and pin unchanged.
     pub fn editor_model(&mut self, index: usize) -> Result<EditorModel<'_>, String> {
         self.workspace.editor_model(index)
+    }
+
+    /// Current render target, including any unsaved buffers and parameter overrides.
+    pub fn current_model(&mut self) -> Result<EditorModel<'_>, String> {
+        self.workspace.editor_model(self.workspace.main())
+    }
+
+    /// Document identity is valid only in this process. Never save it in a project.
+    pub fn model_target(&self) -> (u64, &str) {
+        let doc = self.workspace.target();
+        (doc.editor.document, doc.name())
+    }
+
+    /// Prompt before the host writes an editable copy or switches the source tree.
+    /// Returning false leaves the existing editor and destination folder untouched.
+    pub fn open_model_project(
+        &mut self,
+        prepare: impl FnOnce() -> Result<(PathBuf, PathBuf), String>,
+    ) -> Result<bool, String> {
+        if self.projects.busy() {
+            return Err("Wait for the current project to finish opening.".into());
+        }
+        if (self.dirty() || self.workspace.docs.iter().any(|d| !d.custom.values().is_empty()))
+            && rfd::MessageDialog::new()
+                .set_title("Open a different SCAD project?")
+                .set_description("This closes all SCAD tabs and discards any unsaved code and preview values.")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                != rfd::MessageDialogResult::Yes
+        {
+            return Ok(false);
+        }
+        let (folder, path) = prepare()?;
+        let next = Workspace::open(&folder, Some(&path))?;
+        self.use_project(next);
+        Ok(true)
     }
 
     pub fn open_folder(&mut self, root: &Path, wanted: Option<&Path>) -> Result<(), String> {
@@ -455,7 +492,7 @@ impl Workbench {
         }
         Ok(())
     }
-    pub(super) fn new_source(&mut self) -> Result<(), String> {
+    pub fn new_source(&mut self) -> Result<(), String> {
         if self.workspace.project.is_some() {
             self.workspace.new_source()?;
         } else if self.can_close() {
@@ -713,7 +750,8 @@ mod tests {
         assert_eq!(ws.customizer_models(), vec![(0, "Untitled.scad".into())]);
         assert!(ws.editor_model(0).unwrap().root.is_none());
         ws.current_mut().editor.source = "cube(4);".into();
-        assert!(ws.editor_model(0).is_err());
+        assert!(ws.editor_model(0).unwrap().values.is_empty());
+        assert!(ws.customizer_models().is_empty());
     }
 
     #[test]
@@ -732,13 +770,23 @@ mod tests {
         ws.current_mut().editor.source = "width=12;".into();
         assert_eq!(ws.docs.len(), 2);
         assert_ne!(ws.docs[0].editor.document, ws.docs[1].editor.document);
+        let mut w = Workbench::new(egui::Context::default());
+        w.workspace = ws;
+        let id = w.model_target().0;
+        let preview = w.current_model().unwrap();
+        assert_eq!(preview.document, id);
+        assert_eq!(preview.entry, "parts/main.scad");
+        assert!(preview.values.is_empty());
+        assert_eq!(preview.buffers["dims.scad"], b"width=12;");
+        assert_eq!(w.workspace.current().name(), "dims.scad");
+        let ws = &mut w.workspace;
         let mut engine = Service::default();
         let check = |engine: &mut Service, ws: &mut Workspace| {
             let model = build(engine, ws.job(Default::default()), &|| false).unwrap();
             let Geometry::Solid(m) = model.geometry.as_ref() else { panic!() };
             m.bounds().unwrap().size()
         };
-        assert_eq!(check(&mut engine, &mut ws), [12., 4., 6.]);
+        assert_eq!(check(&mut engine, ws), [12., 4., 6.]);
         assert_eq!(fs::read_to_string(&data).unwrap(), "width=3;");
         assert!(ws.dirty());
         ws.save_all().unwrap();
@@ -746,16 +794,16 @@ mod tests {
         assert_eq!(fs::read_to_string(&data).unwrap(), "width=12;");
         fs::write(&data, "width=18;").unwrap();
         assert_eq!(ws.refresh(), (true, None));
-        assert_eq!(check(&mut engine, &mut ws), [18., 4., 6.]);
+        assert_eq!(check(&mut engine, ws), [18., 4., 6.]);
         ws.current_mut().editor.source = "width=8;".into();
         ws.activate("parts/main.scad").unwrap();
         fs::write(&data, "width=22;").unwrap();
         assert!(ws.refresh().1.unwrap().contains("dims.scad"));
         assert!(ws.save_all().is_err());
         assert_eq!(fs::read_to_string(&data).unwrap(), "width=22;");
-        assert_eq!(check(&mut engine, &mut ws), [8., 4., 6.]);
+        assert_eq!(check(&mut engine, ws), [8., 4., 6.]);
         ws.close(1);
-        assert_eq!(check(&mut engine, &mut ws), [22., 4., 6.]);
+        assert_eq!(check(&mut engine, ws), [22., 4., 6.]);
     }
 
     #[test]
