@@ -486,6 +486,7 @@ impl Workbench {
             ui,
             gpu,
             &shell::Host {
+                navigation: None,
                 thumbnail: None,
                 mark: logo.id(),
                 apps: &[shell::SCAD],

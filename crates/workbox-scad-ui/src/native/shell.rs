@@ -18,6 +18,8 @@ pub const SCAD: App = App {
 };
 
 pub struct Host<'a> {
+    /// Render persistent workbench navigation above the contextual tools in a suite.
+    pub navigation: Option<fn(&mut Ui)>,
     /// Optional host-provided artwork for workspace thumbnails.
     pub thumbnail: Option<fn(&Ui, &'static str, egui::Rect) -> bool>,
     pub mark: egui::TextureId,
@@ -177,6 +179,19 @@ pub fn toolbar(ui: &mut Ui, host: &Host<'_>, app: App, tools: impl FnOnce(&mut U
     toolbar_enabled(ui, host, app, true, tools)
 }
 pub(super) fn toolbar_enabled(ui: &mut Ui, host: &Host<'_>, app: App, enabled: bool, tools: impl FnOnce(&mut Ui)) {
+    if let Some(navigation) = host.navigation {
+        egui::Panel::top("workbox-navigation")
+            .exact_size(40.)
+            .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(8, 0)))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    if !enabled {
+                        ui.disable();
+                    }
+                    navigation(ui);
+                });
+            });
+    }
     egui::Panel::top("workbox-tools")
         .exact_size(54.)
         .frame(
@@ -191,8 +206,10 @@ pub(super) fn toolbar_enabled(ui: &mut Ui, host: &Host<'_>, app: App, enabled: b
                 if !enabled {
                     ui.disable();
                 }
-                picker(ui, host, app);
-                ui.separator();
+                if host.navigation.is_none() {
+                    picker(ui, host, app);
+                    ui.separator();
+                }
                 ui.spacing_mut().button_padding = vec2(8., 5.);
                 ui.spacing_mut().interact_size.y = 30.;
                 tools(ui);
