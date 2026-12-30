@@ -594,7 +594,15 @@ impl Desktop {
         if response.changed() {
             self.source.library.lookup_error = None;
         }
-        let url = self.source.url.trim();
+        let cleaned = github::pasted(&self.source.url);
+        let url = match &cleaned {
+            Ok(url) => url.as_ref(),
+            Err(e) if !self.source.url.trim().is_empty() => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+                return ui.button("Cancel").clicked();
+            }
+            Err(_) => "",
+        };
         if github::can_resolve(url)
             && let Ok((_, reference, entry)) = github::reference(url)
         {

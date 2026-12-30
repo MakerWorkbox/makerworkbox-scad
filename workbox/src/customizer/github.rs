@@ -16,6 +16,30 @@ type Files = BTreeMap<String, Vec<u8>>;
 pub type Opened = (Document, Overrides);
 const LIMIT: usize = 50 * 1024 * 1024;
 
+/// Clean up a link pasted from the browser. Keep stored origins strict.
+pub(super) fn pasted(link: &str) -> Result<std::borrow::Cow<'_, str>, String> {
+    let link = link.trim().split(['?', '#']).next().unwrap_or_default();
+    let file = link
+        .strip_prefix("https://github.com/")
+        .and_then(|s| s.splitn(5, '/').nth(4))
+        .ok_or("Paste a public GitHub link to a .scad file.")?;
+    let decoded = percent_encoding::percent_decode_str(file)
+        .decode_utf8()
+        .map_err(|_| "The file path isn't valid UTF-8.")?;
+    if decoded.chars().any(char::is_control)
+        || decoded.matches('/').count() != file.matches('/').count()
+    {
+        return Err("Use a GitHub file link with a valid path.".into());
+    }
+    let cleaned = if decoded == file {
+        std::borrow::Cow::Borrowed(link)
+    } else {
+        std::borrow::Cow::Owned(format!("{}{}", &link[..link.len() - file.len()], decoded))
+    };
+    reference(&cleaned)?;
+    Ok(cleaned)
+}
+
 pub(super) fn parts(url: &str) -> Result<(String, &str), String> {
     let invalid = "Paste a GitHub file link with a full 40-character commit ID. Press Y on GitHub to create a permanent link.";
     let mut it = url
@@ -97,9 +121,15 @@ fn resolve(url: &str) -> Result<String, String> {
         ))
         .header("Accept", "application/vnd.github.sha")
         .call()
-        .map_err(
-            |_| "Couldn’t find this revision. Press Y on GitHub and paste the permanent file link.",
-        )?;
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(404 | 422) => {
+                "GitHub couldn't find this public repository, branch or tag."
+            }
+            ureq::Error::StatusCode(403 | 429) => {
+                "GitHub limited this request. Try again later or use a permanent link."
+            }
+            _ => "Couldn't reach GitHub. Check your connection or open a local copy.",
+        })?;
     let mut commit = String::new();
     response
         .body_mut()
@@ -274,6 +304,23 @@ mod tests {
         assert_eq!(parts(&url).unwrap().1, parts(URL).unwrap().1);
     }
 
+    #[test]
+    fn pasted_browser_urls_keep_the_path_but_drop_view_options() {
+        for link in [
+            URL.to_owned(),
+            URL.replace("779ee74e78acd800900d58c4691e2430d297b1ec", "main"),
+        ] {
+            let link = link.replace("parts-box", "My%20Box");
+            let clean = pasted(&format!("{link}?plain=1#L10")).unwrap().into_owned();
+            assert_eq!(
+                reference(&clean).unwrap().2,
+                "app/examples/files/My Box.scad"
+            );
+            assert!(pasted(&link.replace("app/", "%2e%2e/")).is_err());
+            assert!(pasted(&link.replace("app/", "%252e%252e/")).is_err());
+            assert!(pasted(&link.replace("app/", "app%2f")).is_err());
+        }
+    }
     #[test]
     fn only_immutable_links() {
         assert!(parts(URL).is_ok());
