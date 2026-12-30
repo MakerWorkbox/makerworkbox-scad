@@ -80,6 +80,34 @@ pub(super) fn capture(
             .save(root.join(format!("{i}.png")))
             .unwrap();
         if tab == Tab::Bins {
+            let snapping = workbox_cad_ui::Snapping::get(&h.ctx);
+            let caption = if !snapping.grid {
+                if snapping.shape {
+                    "Shape snap"
+                } else {
+                    "Snap off"
+                }
+                .to_owned()
+            } else if snapping.mm == 0. {
+                "Snap · Auto".to_owned()
+            } else {
+                format!("Snap · {} mm", snapping.mm)
+            };
+            h.get_by_label(&caption).click();
+            h.run_steps(4);
+            h.get_by_label("Grid snap");
+            h.get_by_label("Shape snap");
+            if snapping.grid {
+                h.get_by_label("5").click();
+                h.run_steps(4);
+                assert_eq!(workbox_cad_ui::Snapping::get(&h.ctx).mm, 5.);
+            }
+            frame(&gpu, &h.ctx, h.output())
+                .save(root.join("snapping.png"))
+                .unwrap();
+            h.key_press(egui::Key::Escape);
+            snapping.store(&h.ctx);
+            h.run_steps(3);
             h.get_by_label("Cutaway").click();
             h.run_steps(5);
             frame(&gpu, &h.ctx, h.output())
@@ -384,6 +412,77 @@ pub(super) fn capture(
     assert_eq!(plan.used_cells(), 1.);
     frame(&gpu, &h.ctx, h.output())
         .save(root.join("hf-pair.png"))
+        .unwrap();
+    h.get_by_label("Custom bin").click();
+    h.run_steps(4);
+    let at = |desktop: &Desktop, x: f32, y: f32| {
+        let board = desktop.planner.board_rect.unwrap();
+        let plan = &desktop.history.project().layout;
+        let r = plan.regions()[0];
+        let scale = board.width() / plan.area()[0] as f32;
+        board.min + egui::vec2((x + 0.5) * r.pitch[0] as f32, (y + 0.5) * r.pitch[1] as f32) * scale
+    };
+    macro_rules! drag {
+        ($x:expr,$y:expr,$u:expr,$v:expr) => {{
+            let a = at(h.state(), $x, $y);
+            let b = at(h.state(), $u, $v);
+            h.hover_at(a);
+            h.run_steps(2);
+            h.drag_at(a);
+            h.run_steps(2);
+            h.hover_at(b);
+            h.run_steps(2);
+            h.drop_at(b);
+            h.run_steps(3);
+        }};
+    }
+    drag!(2., 0., 4., 0.);
+    drag!(2., 1., 2., 2.);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("planner-paint.png"))
+        .unwrap();
+    h.get_all_by_label("Create bin").last().unwrap().click();
+    h.run_steps(5);
+    let original = (7 << 2) | (1 << 12) | (1 << 22);
+    let mask = |desktop: &Desktop| {
+        desktop
+            .history
+            .project()
+            .layout
+            .tiles
+            .get(2)
+            .and_then(|t| t.bin.shape)
+    };
+    assert_eq!(mask(h.state()), Some(original));
+    drag!(3., 0., 6., 1.);
+    assert_eq!(mask(h.state()), Some(original << 13));
+    h.get_by_label("Edit cells").click();
+    h.run_steps(3);
+    drag!(6., 1., 7., 1.);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    h.get_all_by_label("Apply footprint")
+        .last()
+        .unwrap()
+        .click();
+    h.run_steps(4);
+    assert_eq!(mask(h.state()), Some(original << 13));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(4);
+    assert_eq!(mask(h.state()), Some(original));
+    drag!(0., 0.25, 1., 0.25);
+    assert_eq!(h.state().history.project().layout.tiles[1].start(), [3, 2]);
+    for _ in 0..100 {
+        h.step();
+        if h.state().planner.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(h.state().planner.ready());
+    h.run_steps(5);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("planner-rearranged.png"))
         .unwrap();
 }
 
