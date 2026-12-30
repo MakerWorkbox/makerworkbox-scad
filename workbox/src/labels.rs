@@ -2,6 +2,35 @@
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 mod fonts;
+pub(crate) fn font_licenses() -> &'static [(String, String)] {
+    static LICENSES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(include_bytes!("../label-fonts.zip")))
+                .unwrap();
+        let mut list = Vec::new();
+        for i in 0..archive.len() {
+            let mut file = archive.by_index(i).unwrap();
+            if let Some(label) = file.name().unwrap().strip_prefix("licenses/") {
+                let label = label.trim_end_matches(".txt").to_string();
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+                list.push((label, text));
+            }
+        }
+        list
+    });
+    &LICENSES
+}
+
+#[test]
+fn bundled_label_fonts_show_licenses() {
+    assert_eq!(font_licenses().len(), 14);
+    assert!(
+        font_licenses()
+            .iter()
+            .all(|(_, text)| !text.trim().is_empty())
+    );
+}
 pub(crate) fn case_asset(name: &str) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(include_bytes!("../label-fonts.zip")))
         .map_err(|e| e.to_string())?;

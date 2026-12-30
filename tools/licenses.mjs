@@ -92,6 +92,7 @@ function addModule(name) {
   Object.keys(dependencies).forEach(addModule);
 }
 if (!editor && !workbox) Object.keys(JSON.parse(readFileSync(join(root, 'app/package.json'), 'utf8')).dependencies).forEach(addModule);
+if (editor || workbox) add('Lucide icons', 'ISC', join(root, 'crates/workbox-scad-ui/icons'));
 add('Liberation fonts', 'OFL-1.1', join(root, 'crates/scad-engine/fonts'));
 
 const missing = [];

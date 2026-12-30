@@ -180,8 +180,7 @@ impl Desktop {
                 self.files.transfer = Some(Default::default());
                 ui.close();
             }
-            if (self.history.project().cuts.is_some()
-                || self.history.project().other_cuts.is_some())
+            if has_saved_cuts(self.history.project())
                 && ui.button("Open saved cut plans…").clicked()
             {
                 crate::shell::navigate(ui.ctx(), Tab::Cuts);
@@ -249,6 +248,13 @@ impl Desktop {
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.label(include_str!("../models/NOTICE.txt"));
+                        ui.collapsing("Label fonts", |ui| {
+                            for (font, text) in crate::labels::font_licenses() {
+                                ui.collapsing(font, |ui| {
+                                    ui.label(text.as_str());
+                                });
+                            }
+                        });
                         for (name, text) in [
                             ("Labels", include_str!("../models/labels/NOTICE")),
                             (
@@ -401,6 +407,7 @@ impl Desktop {
         self.files.current = None;
         crate::shell::navigation::reset(ctx);
         self.custom = None;
+        self.source = Default::default();
         self.history.load(p);
         self.title = name;
         self.planner = Default::default();
@@ -417,8 +424,7 @@ impl Desktop {
         self.view = Default::default();
         self.error = None;
         if matches!(self.tab, Tab::Document | Tab::Gallery) {
-            self.source.cancel();
-            self.tab = Tab::Bins;
+            self.tab = Tab::Home;
         }
     }
     fn execute(&mut self, ctx: &Context, action: Action) -> Result<(), String> {
@@ -569,6 +575,20 @@ fn blur(ctx: &Context) {
         }
     });
 }
+fn has_saved_cuts(project: &Project) -> bool {
+    project.cuts.is_some() || project.other_cuts.is_some()
+}
+
+#[test]
+fn cut_recovery_is_only_for_projects_with_saved_plans() {
+    let mut p = Project::default();
+    assert!(!has_saved_cuts(&p));
+    p.cuts = Some(Default::default());
+    assert!(has_saved_cuts(&p));
+    p.other_cuts = p.cuts.take();
+    assert!(has_saved_cuts(&p));
+}
+
 #[test]
 fn direct_save_conflict_and_copy() {
     let dir = tempfile::tempdir().unwrap();
