@@ -57,6 +57,24 @@ fn assert_block(outcome: &Outcome, width: f64) {
 }
 
 #[test]
+fn engine_upgrade_still_checks_source_and_schema() {
+    let doc = Document::from_files(ENTRY, fixture()).unwrap();
+    let values = Overrides::from([("width".into(), Number(4.))]);
+    let mut json: serde_json::Value = serde_json::from_str(&doc.save(&values).unwrap()).unwrap();
+    json["lock"]["engine"] = "older-engine".into();
+    let saved = json.to_string();
+    assert!(Document::reopen_files(fixture(), &saved).is_err());
+    let (current, restored) = Document::upgrade_engine(fixture(), &saved).unwrap();
+    assert_eq!(restored, values);
+    assert_eq!(doc.lock(), current.lock());
+    let mut changed = fixture();
+    changed.insert("lib/dims.scad".into(), b"ratio=2;".to_vec());
+    assert!(Document::upgrade_engine(changed, &saved).is_err());
+    json["lock"]["schema"] = "other-schema".into();
+    assert!(Document::upgrade_engine(fixture(), &json.to_string()).is_err());
+}
+
+#[test]
 fn local_entry_only_controls_closed_solid_export_and_reconnect() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

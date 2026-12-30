@@ -81,6 +81,8 @@ pub(super) struct Browser {
     query: String,
     cursor: usize,
     pub(super) github: bool,
+    resolving: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    lookup_error: Option<String>,
     open: Option<Action>,
 }
 
@@ -557,6 +559,8 @@ impl Desktop {
             egui::Modal::new(egui::Id::unique("github-model")).show(ctx, |ui| self.github_form(ui));
         if modal.inner || modal.should_close() {
             self.source.library.github = false;
+            self.source.library.resolving = None;
+            self.source.library.lookup_error = None;
         }
     }
 
@@ -564,8 +568,21 @@ impl Desktop {
         let ctx = ui.ctx().clone();
         ui.set_width((ctx.content_rect().width() - 70.).clamp(250., 460.));
         shell::section(ui, "Import from GitHub");
-        ui.label("On GitHub, open a public SCAD file and press Y. Copy the resulting permanent link and paste it here.");
-        let id = ui.label("File permalink").id;
+        ui.label("Paste a link to a public .scad file. Check the commit before importing the model and its dependencies.");
+        if let Some(rx) = &self.source.library.resolving {
+            match rx.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.spinner();
+                    ui.label("Looking up the commit on GitHub…");
+                    return ui.button("Cancel").clicked();
+                }
+                Ok(Ok(pinned)) => self.source.url = pinned,
+                Ok(Err(e)) => self.source.library.lookup_error = Some(e),
+                Err(_) => self.source.library.lookup_error = Some("The lookup stopped.".into()),
+            }
+            self.source.library.resolving = None;
+        }
+        let id = ui.label("GitHub file link").id;
         let response = ui
             .add(
                 egui::TextEdit::singleline(&mut self.source.url)
@@ -574,12 +591,36 @@ impl Desktop {
                     .char_limit(2048),
             )
             .labelled_by(id);
+        if response.changed() {
+            self.source.library.lookup_error = None;
+        }
         let url = self.source.url.trim();
+        if github::can_resolve(url)
+            && let Ok((_, reference, entry)) = github::reference(url)
+        {
+            if let Some(e) = &self.source.library.lookup_error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            ui.label(format!("Branch or tag  ·  {reference}"));
+            ui.label(format!("File  ·  {entry}"));
+            ui.label("Check both before looking up the commit. For branch names with a slash, press Y on GitHub and paste the permanent link.");
+            if ui.button("Find commit").clicked() {
+                match github::resolve_async(ctx, url.into()) {
+                    Ok(rx) => self.source.library.resolving = Some(rx),
+                    Err(e) => self.source.library.lookup_error = Some(e),
+                }
+            }
+            return ui.button("Cancel").clicked();
+        }
         let valid = github::parts(url);
         if !url.is_empty() {
             match &valid {
                 Ok((base, path)) => {
-                    ui.label(format!("{} · {}", path, &base[base.len() - 8..]));
+                    ui.label(format!(
+                        "{} · commit {}",
+                        path,
+                        &base[base.len() - 40..base.len() - 32]
+                    ));
                 }
                 Err(e) => {
                     ui.colored_label(ui.visuals().error_fg_color, e);
