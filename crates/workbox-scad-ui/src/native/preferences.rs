@@ -16,6 +16,9 @@ struct Settings {
     orthographic: bool,
     edges: bool,
     grid: bool,
+    snap_grid: bool,
+    snap_shape: bool,
+    snap_mm: f64,
     axes: bool,
     wireframe: bool,
     show_sidebar: bool,
@@ -35,6 +38,9 @@ impl Default for Settings {
             orthographic: false,
             edges: true,
             grid: true,
+            snap_grid: true,
+            snap_shape: true,
+            snap_mm: 1.,
             axes: true,
             wireframe: false,
             show_sidebar: true,
@@ -245,6 +251,7 @@ impl Workbench {
     }
     fn apply_preferences(&mut self, ctx: &egui::Context, s: Settings) {
         ctx.set_theme(s.theme());
+        workbox_cad_ui::Snapping { grid: s.snap_grid, shape: s.snap_shape, mm: s.snap_mm }.store(ctx);
         *self.view.options() = s.appearance();
         self.controls.nav.sidebar = s.show_sidebar;
         self.controls.params = s.show_parameters;
@@ -317,6 +324,10 @@ impl Workbench {
             s.edges = v.style == Style::Outlines;
         }
         s.grid = !v.hide_grid;
+        let snapping = workbox_cad_ui::Snapping::get(ctx);
+        s.snap_grid = snapping.grid;
+        s.snap_shape = snapping.shape;
+        s.snap_mm = snapping.mm;
         s.axes = v.axes;
         s.orthographic = v.orthographic;
         s.auto_run = self.controls.live;
@@ -421,10 +432,14 @@ mod tests {
         assert!(!w.controls.params && !w.controls.nav.sidebar);
         w.view.options().style = Style::Wireframe;
         w.view.options().hide_grid = true;
+        let snap = workbox_cad_ui::Snapping { grid: true, shape: false, mm: 5. };
+        snap.store(&ctx);
         w.sync_preferences(&ctx);
         w.prefs.flush().unwrap();
+        workbox_cad_ui::Snapping::default().store(&ctx);
         let mut restored = Workbench::new(ctx.clone());
         restored.load_preferences(&ctx, path);
+        assert_eq!(workbox_cad_ui::Snapping::get(&ctx), snap);
         assert!(restored.controls.nav.sidebar && restored.controls.params && !restored.controls.console);
         assert!(restored.view.options().hide_grid);
         assert_eq!(restored.view.options().style, Style::Wireframe);

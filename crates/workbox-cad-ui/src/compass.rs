@@ -131,6 +131,7 @@ impl Compass {
         if ui.checkbox(&mut self.axes, "Show axes").clicked() {
             ui.close();
         }
+        ui.menu_button("Snapping", super::Snapping::controls);
         if ui.button("Fit to view").clicked() {
             c.refit(size);
             *reset = true;
@@ -210,6 +211,21 @@ impl Compass {
         if button(ui, center + vec2(39., 39.), Icon::Grid, !self.hide_grid).clicked() {
             self.hide_grid = !self.hide_grid;
         }
+        if rect.height() >= 156. {
+            let snap = super::Snapping::get(ui.ctx());
+            let caption = match (snap.grid, snap.shape) {
+                (false, false) => "Snap off".to_owned(),
+                (false, true) => "Shape snap".to_owned(),
+                (true, _) if snap.mm == 0. => "Snap · Auto".to_owned(),
+                _ => format!("Snap · {} mm", snap.mm),
+            };
+            let area = Rect::from_center_size(center + vec2(0., 72.), vec2(108., 24.));
+            let response = ui.put(area, egui::Button::new(caption));
+            egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.set_width(194.);
+                super::Snapping::controls(ui);
+            });
+        }
         let options = button(ui, center + vec2(-39., 39.), Icon::Options, false);
         egui::Popup::menu(&options)
             .align(egui::RectAlign::LEFT_START)
@@ -244,6 +260,20 @@ fn controls_intercept_picks_and_change_view() {
     h.get_by_label("Ground grid").click();
     h.run();
     assert!(h.state().0.hide_grid);
+    h.get_by_label("Snap · 1 mm").click();
+    h.run();
+    h.get_by_label("5").click();
+    h.run();
+    h.get_by_label("Snap · 5 mm");
+    assert_eq!(super::Snapping::get(&h.ctx).mm, 5.);
+    h.get_by_label("Shape snap").click();
+    h.run();
+    assert!(!super::Snapping::get(&h.ctx).shape);
+    h.get_by_label("Grid snap").click();
+    h.run();
+    assert!(!super::Snapping::get(&h.ctx).grid);
+    h.key_press(egui::Key::Escape);
+    h.run();
     h.get_by_label("Reverse view").click();
     h.run();
     assert!(h.state().1.view_axes()[1][2] > 0.);

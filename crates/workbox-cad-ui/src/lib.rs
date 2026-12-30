@@ -48,8 +48,10 @@ mod parts;
 mod readout;
 mod section;
 mod sketch;
+mod snapping;
 pub use parts::{PartEvent, PartGizmo};
 pub use sketch::{Pen, Sketch};
+pub use snapping::Snapping;
 fn model_rect(frame: egui::Rect, handles: bool) -> egui::Rect {
     // Keep controls clear of the grips when the model fills a small pane.
     if !handles || frame.width() < 350. || frame.height() < 240. || frame.width() >= 520. {
@@ -230,6 +232,10 @@ impl SolidView {
     /// The last successful upload can still be displayed while its replacement renders.
     pub fn has_model(&self) -> bool {
         self.surface.is_some()
+    }
+    /// Millimetres per logical screen point at the current camera target.
+    pub fn pixel_size(&self) -> Option<f64> {
+        Some(self.camera?.focus_and_span().1 / f64::from(self.projection?.1.height()))
     }
 
     /// Keep SCAD's original solid or planar dimensions when uploading the display mesh.
@@ -462,16 +468,18 @@ impl SolidView {
                 clicked = hit.and_then(|hit| SurfaceHit::from_hit(mesh, hit));
             } else {
                 let selection = hit.map(|h| {
-                    if surface.summary.is_some()
+                    let snap = Snapping::get(ui.ctx());
+                    if snap.shape
+                        && !ui.input(|i| i.modifiers.shift)
                         && surface.cut.is_none()
                         && let Geometry::Solid(mesh) = surface.geometry.as_ref()
                     {
-                        let reach = 7. * camera.focus_and_span().1 / f64::from(rect.height());
+                        let pixel = camera.focus_and_span().1 / f64::from(rect.height());
                         measure::feature(
                             mesh,
                             surface.topology.get_or_insert_with(|| measure::Topology::new(mesh)),
                             h,
-                            reach,
+                            7. * pixel,
                         )
                     } else {
                         measure::Pick::point(h)

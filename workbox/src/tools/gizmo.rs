@@ -3,7 +3,7 @@ use super::{Pocket, ui as controls};
 use crate::bin::Bin;
 use eframe::egui::{self, Color32, Pos2, Stroke, Ui, Vec2};
 use std::sync::Arc;
-use workbox_cad_ui::{SolidView, SurfaceHit};
+use workbox_cad_ui::{Snapping, SolidView, SurfaceHit};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Placement {
@@ -30,6 +30,8 @@ enum Axis {
 }
 #[derive(Clone, Copy)]
 struct Drag {
+    snap: Snapping,
+    pixel: f64,
     start: Pos2,
     axis: Axis,
     revision: u64,
@@ -137,23 +139,81 @@ impl Handles {
         paint.circle(self.center, 6., Color32::WHITE, Stroke::new(2., INK));
     }
 }
-fn translated(p: &Pocket, delta: [f64; 2], space: [f64; 3]) -> Pocket {
-    let mut next = p.clone();
+fn extents(p: &Pocket) -> [[f64; 2]; 2] {
     let path = p.cut().points;
+    [0, 1].map(|axis| {
+        [
+            path.iter().map(|v| v[axis]).fold(f64::INFINITY, f64::min) - p.clearance,
+            path.iter()
+                .map(|v| v[axis])
+                .fold(f64::NEG_INFINITY, f64::max)
+                + p.clearance,
+        ]
+    })
+}
+
+fn position(
+    raw: f64,
+    step: Option<f64>,
+    targets: impl Iterator<Item = f64>,
+    reach: f64,
+) -> (f64, bool) {
+    let closest = targets
+        .filter(|v| (v - raw).abs() <= reach)
+        .min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()));
+    if let Some(at) = closest {
+        return (at, true);
+    }
+    (step.map_or(raw, |s| (raw / s).round() * s), false)
+}
+
+fn translated(
+    pockets: &[Pocket],
+    index: usize,
+    delta: [f64; 2],
+    space: [f64; 3],
+    step: Option<f64>,
+    reach: [f64; 2],
+) -> (Pocket, bool) {
+    let p = &pockets[index];
+    let mut next = p.clone();
+    let mut caught = false;
+    let bounds = extents(p);
+    let others = pockets
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != index && reach.iter().any(|v| *v > 0.))
+        .map(|(_, other)| ([other.x, other.y], extents(other)))
+        .collect::<Vec<_>>();
     let [x, y] = [0, 1].map(|i| {
-        let limit = space[i] / 2. - p.clearance;
-        let min = path.iter().map(|v| v[i]).fold(f64::INFINITY, f64::min);
-        let max = path.iter().map(|v| v[i]).fold(f64::NEG_INFINITY, f64::max);
+        let limit = space[i] / 2.;
+        let [min, max] = bounds[i];
         let start = [p.x, p.y][i];
         if delta[i] == 0. {
             return start;
         }
-        let target = ((start + delta[i]) * 10.).round() / 10.;
-        start + (target - start).clamp((-limit - min).min(0.), (limit - max).max(0.))
+        let lo = start + (-limit - min).min(0.);
+        let hi = start + (limit - max).max(0.);
+        let targets = [0., lo, hi]
+            .into_iter()
+            .chain(others.iter().flat_map(|(center, edges)| {
+                let [a, b] = edges[i];
+                [
+                    center[i],
+                    a + (start - min),
+                    b + (start - max),
+                    a + (start - max),
+                    b + (start - min),
+                ]
+            }))
+            .filter(|v| *v >= lo && *v <= hi);
+        let (target, hit) = position(start + delta[i], step, targets, reach[i]);
+        caught |= hit;
+        target.clamp(lo, hi)
     });
     next.x = x;
     next.y = y;
-    next
+    (next, caught)
 }
 fn draw_outline(
     paint: &egui::Painter,
@@ -277,6 +337,8 @@ pub(crate) fn show(
             controls::select(ui, id, index);
         }
         state.drag = Some(Drag {
+            snap: Snapping::get(ui.ctx()),
+            pixel: view.pixel_size().unwrap_or(0.1),
             start,
             axis,
             revision,
@@ -289,17 +351,36 @@ pub(crate) fn show(
     let original = &tools.pockets[index];
     let mut next = original.clone();
     let mut commit = false;
+    let mut caught = false;
     let active = state.drag.map(|d| d.axis);
     if let Some(d) = &mut state.drag {
         d.frame = frame;
         if let Some(pos) = pointer
             && pos.distance(d.start) > 2.
         {
+            let fine = ui.input(|i| i.modifiers.shift);
+            let step = d.snap.step(d.pixel).map(|s| if fine { s / 10. } else { s });
+            let reach = |scale: f32| {
+                if d.snap.shape && !fine {
+                    (7. / f64::from(scale)).min(2.5)
+                } else {
+                    -1.
+                }
+            };
             if d.axis == Axis::Depth {
                 if let Some(h) = handles(view, index) {
                     let dir = (h.ends[2].1 - h.center).normalized();
                     let mm = original.depth - f64::from((pos - d.start).dot(dir) / h.depth_scale);
-                    next.depth = ((mm * 10.).round() / 10.).clamp(0.1, size[2]);
+                    let targets = tools
+                        .pockets
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != index)
+                        .map(|(_, p)| p.depth)
+                        .chain([size[2]]);
+                    let (depth, hit) = position(mm, step, targets, reach(h.depth_scale));
+                    next.depth = depth.clamp(0.1, size[2]);
+                    caught = hit;
                 }
             } else if let (Some(a), Some(b)) =
                 (place.local(view, d.start, z), place.local(view, pos, z))
@@ -308,7 +389,13 @@ pub(crate) fn show(
                     if d.axis == Axis::Y { 0. } else { b[0] - a[0] },
                     if d.axis == Axis::X { 0. } else { b[1] - a[1] },
                 ];
-                next = translated(original, delta, size);
+                let ranges = [0, 1].map(|i| {
+                    let mut pt = a;
+                    pt[i] += 1.;
+                    view.project_point(place.world(pt, z))
+                        .map_or(-1., |p| reach(p.distance(d.start)))
+                });
+                (next, caught) = translated(&tools.pockets, index, delta, size, step, ranges);
             }
             commit = released && next != *original && next.validate(size).is_ok();
         }
@@ -336,8 +423,11 @@ pub(crate) fn show(
         }
         if active.is_some() || hover.is_some() {
             let text = format!(
-                "X {:.1}   Y {:.1}   Depth {:.1} mm",
-                next.x, next.y, next.depth
+                "X {:.2}   Y {:.2}   Depth {:.2} mm{}",
+                next.x,
+                next.y,
+                next.depth,
+                if caught { " · Shape" } else { "" }
             );
             let galley =
                 paint.layout_no_wrap(text, egui::FontId::proportional(13.), Color32::WHITE);
@@ -399,7 +489,36 @@ fn axis_drag_preserves_precise_orthogonal_position() {
         x: 1.23,
         ..Pocket::new(size, super::Shape::Rectangle)
     };
-    assert_eq!(translated(&p, [5., 0.], size).y, p.y);
-    assert_eq!(translated(&p, [0., 5.], size).x, p.x);
-    assert!(translated(&p, [500., -500.], size).validate(size).is_ok());
+    let moved = |delta| translated(std::slice::from_ref(&p), 0, delta, size, Some(1.), [1.; 2]).0;
+    assert_eq!(moved([5., 0.]).y, p.y);
+    assert_eq!(moved([0., 5.]).x, p.x);
+    assert!(moved([500., -500.]).validate(size).is_ok());
+}
+
+#[test]
+fn grid_and_shape_are_independent_in_bin_coordinates() {
+    let size = [80., 70., 20.];
+    let mut p = Pocket::new(size, super::Shape::Rectangle);
+    p.width = 10.;
+    p.length = 10.;
+    p.clearance = 0.25;
+    p.x = 0.;
+    let other = Pocket {
+        x: 22.25,
+        ..p.clone()
+    };
+    let pockets = [p, other];
+    let moved = |step, reach| translated(&pockets, 0, [11.6, 0.], size, step, [reach; 2]);
+    assert_eq!(moved(Some(2.), -1.).0.x, 12.);
+    assert_eq!(moved(None, -1.).0.x, 11.6);
+    let (snapped, hit) = moved(Some(2.), 0.5);
+    assert!(hit);
+    assert_eq!(snapped.x, 11.75);
+    assert_eq!(extents(&snapped)[0][1], extents(&pockets[1])[0][0]);
+    let turned = Placement {
+        turned: true,
+        center: [3., 4., 0.],
+    };
+    assert_eq!(turned.world([snapped.x, 0.], 1.), [3., -7.75, 1.]);
+    assert_eq!(position(8.92, Some(2.), [9.].into_iter(), 0.3), (9., true));
 }

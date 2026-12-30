@@ -224,6 +224,7 @@ impl Tools {
 
     pub fn ui(&mut self, ui: &mut Ui, size: [f64; 3]) {
         shell::section(ui, "Tool pockets");
+        ui.menu_button("Snapping", workbox_cad_ui::Snapping::controls);
         let key = ui.scope_id().with("tool-editor");
         let mut editor = ui.data(|d| d.get_temp::<Editor>(key)).unwrap_or_default();
         let revision = ui

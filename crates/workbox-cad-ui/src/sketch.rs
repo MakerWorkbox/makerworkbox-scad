@@ -14,11 +14,6 @@ pub enum Pen {
 fn tidy(n: f64) -> f64 {
     (n * 1e6).round() / 1e6
 }
-pub(super) fn step(pixel: f64) -> f64 {
-    let least = 4. * pixel;
-    let base = 10f64.powf(least.log10().floor());
-    [base, 5. * base, 10. * base].into_iter().find(|v| *v >= least * 0.999).unwrap_or(1.).max(1e-6)
-}
 struct Face {
     hit: SurfaceHit,
     origin: V,
@@ -81,18 +76,18 @@ impl Canvas<'_> {
         let t = -a.z / d.z;
         (t.is_finite() && t >= 0.).then(|| (a + d * t).truncate())
     }
-    fn at(&self, pos: Pos2, first: Option<Point>) -> Option<Point> {
+    fn at(&self, pos: Pos2, first: Option<Point>, snapping: Snapping, pixel: f64) -> Option<Point> {
         let here = self.local(pos)?;
         if let Some((_, p)) = first
             .into_iter()
-            .chain(self.face.snaps.iter().copied())
+            .chain(self.face.snaps.iter().copied().filter(|_| snapping.shape))
             .map(|p| (self.project(p).distance(pos), p))
             .filter(|(d, _)| *d < 10.)
             .min_by(|a, b| a.0.total_cmp(&b.0))
         {
             return Some(p);
         }
-        let spacing = step(here.distance(self.local(pos + egui::vec2(1., 0.))?));
+        let Some(spacing) = snapping.step(pixel) else { return Some(here.to_array().map(tidy)) };
         Some(here.to_array().map(|v| tidy((v / spacing).round() * spacing)))
     }
 }
@@ -245,12 +240,21 @@ impl Overlay for Sketch {
             line(outline(s));
         }
         let Some(pen) = self.pen else { return };
-        for &p in &face.snaps {
+        let mut snapping = Snapping::get(ui.ctx());
+        let pixel = camera.focus_and_span().1 / f64::from(rect.height());
+        if ui.input(|i| i.modifiers.shift) {
+            snapping.shape = false;
+            snapping.mm = snapping.step(pixel).unwrap_or_default() / 10.;
+        }
+        for &p in face.snaps.iter().filter(|_| snapping.shape) {
             painter.circle_filled(canvas.project(p), 3., Color32::from_rgb(67, 162, 255));
         }
         let pos = response.interact_pointer_pos().or_else(|| response.hover_pos());
         let Some(pos) = pos.filter(|p| rect.contains(*p)) else { return };
-        let Some(at) = canvas.at(pos, self.points.first().copied().filter(|_| pen == Pen::Outline)) else { return };
+        let Some(at) = canvas.at(pos, self.points.first().copied().filter(|_| pen == Pen::Outline), snapping, pixel)
+        else {
+            return;
+        };
         if response.is_pointer_button_down_on() && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
             self.press = Some(at);
         }
@@ -355,7 +359,11 @@ mod tests {
             let screen = Canvas { face: &face, rect, matrix: DMat4::from_cols_array_2d(&camera.matrix(size).unwrap()) };
             let pos = screen.project([1., 2.]);
             assert!((screen.local(pos).unwrap() - DVec2::new(1., 2.)).length() < 1e-5);
-            assert_eq!(screen.at(pos + egui::vec2(2., 1.), None), Some([1., 2.]));
+            let near = pos + egui::vec2(2., 1.);
+            assert_eq!(screen.at(near, None, Snapping::default(), 0.1), Some([1., 2.]));
+            let free = Snapping { grid: false, shape: false, mm: 5. };
+            assert_ne!(screen.at(near, None, free, 0.1), Some([1., 2.]));
+            assert_eq!(screen.at(near, None, Snapping { grid: true, ..free }, 0.1), Some([0., 0.]));
         }
     }
 }

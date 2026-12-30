@@ -168,6 +168,9 @@ impl Ring {
     }
 }
 struct Drag {
+    snap: Snapping,
+    targets: Vec<f64>,
+    aligned: bool,
     grip: Grip,
     screen: Screen,
     from: f64,
@@ -196,24 +199,101 @@ impl Drag {
                 },
             )
         } else {
-            let mut step = super::sketch::step(self.screen.pixel / g.along.length());
+            // Snap the dimension being written. A centered cube moves a face
+            // by only half its width change, and corner grips span several axes.
+            let mut step = self.snap.step(self.screen.pixel).unwrap_or(0.);
             if self.scale {
+                step /= g.along.length();
                 step = step.min(g.value.abs() / 2.);
             }
             (self.screen.slide(g, pos)? - self.from, if fine { step / 10. } else { step })
         };
-        if by.abs() < step / 2. {
+        self.aligned = false;
+        if by.abs() < 1e-8 {
             return Some(g.values(g.value));
         }
-        let mut value = ((g.value + by) / step).round() * step;
+        let raw = g.value + by;
+        let mut value = if by.abs() < step / 2. {
+            g.value
+        } else if step > 0. {
+            (raw / step).round() * step
+        } else {
+            raw
+        };
+        if !fine && self.snap.shape && self.ring.is_none() && !self.scale {
+            let target = self.targets.iter().copied().min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()));
+            if let Some(v) = target
+                && self
+                    .screen
+                    .project(g.at + g.along * by)
+                    .distance(self.screen.project(g.at + g.along * (v - g.value)))
+                    <= 6.
+                && (self.moving || v > 0.)
+            {
+                value = v;
+                self.aligned = true;
+            }
+        }
+        let step = if self.aligned || by.abs() < step / 2. { 1e-6 } else { step.max(1e-6) };
         if self.scale && g.value < 0. {
             value = value.min(-step)
         } else if !self.moving && self.ring.is_none() {
-            value = value.max(step)
+            value = value.max(step.min(g.value))
         }
         value.is_finite().then(|| g.values(value))
     }
 }
+
+// Project the selected box and separate solids along the active handle.
+// Collect targets only on press, before the first draft replaces the displayed mesh.
+fn targets(mesh: &Mesh, part: &Part, grip: &Grip, moving: bool) -> Vec<f64> {
+    // A mirrored UI handle can change a dimension without moving the grabbed
+    // face. Only promise alignment for a face the engine actually displaces.
+    let direct = part.sizes.iter().any(|h| {
+        h.name == grip.name && V::from(h.at).distance(grip.at) < 1e-6 && V::from(h.along).distance(grip.along) < 1e-6
+    });
+    if !grip.proportional.is_empty()
+        || (!moving && !direct)
+        || part.corners.len() != 8
+        || mesh.triangles.len() > 200_000
+    {
+        return vec![];
+    }
+    let dir = grip.along.normalize();
+    let interval = |points: &[[f64; 3]]| {
+        let mut a = f64::INFINITY;
+        let mut b = f64::NEG_INFINITY;
+        for &p in points {
+            let v = V::from(p).dot(dir);
+            a = a.min(v);
+            b = b.max(v);
+        }
+        [a, (a + b) * 0.5, b]
+    };
+    let selected = interval(&part.corners);
+    let at = [grip.at.dot(dir)];
+    let anchors = if moving { selected.as_slice() } else { at.as_slice() };
+    let mut lo = V::splat(f64::INFINITY);
+    let mut hi = V::splat(f64::NEG_INFINITY);
+    for &pt in &part.corners {
+        lo = lo.min(pt.into());
+        hi = hi.max(pt.into());
+    }
+    let mut values = Vec::new();
+    for solid in mesh.components() {
+        let Some(b) = solid.bounds() else { continue };
+        if V::from(b.min).cmple(hi + V::splat(1e-6)).all() && V::from(b.max).cmpge(lo - V::splat(1e-6)).all() {
+            continue;
+        }
+        for target in interval(&solid.vertices) {
+            for anchor in anchors {
+                values.push(grip.value + (target - anchor) / grip.along.length());
+            }
+        }
+    }
+    values
+}
+
 #[derive(Default)]
 pub struct PartGizmo {
     screen: Option<Screen>,
@@ -278,7 +358,7 @@ impl Overlay for PartGizmo {
     fn draft(&mut self) -> Option<&mut Surface> {
         self.preview.as_mut()
     }
-    fn paint(&mut self, ui: &Ui, response: &egui::Response, _: &Surface, camera: &mut Camera, size: [u32; 2]) {
+    fn paint(&mut self, ui: &Ui, response: &egui::Response, surface: &Surface, camera: &mut Camera, size: [u32; 2]) {
         let rect = response.rect;
         let screen = Screen {
             rect,
@@ -352,7 +432,20 @@ impl Overlay for PartGizmo {
                 let ring = rotating.then(|| Ring::new(&g, screen));
                 let from = if let Some(r) = ring { r.sample(p).map(|v| v.0) } else { screen.slide(&g, p) };
                 if let Some(from) = from {
+                    let snap = Snapping::get(ui.ctx());
+                    let targets = if snap.shape
+                        && !rotating
+                        && (moving || part.transform != Some("scale"))
+                        && let Geometry::Solid(mesh) = surface.geometry.as_ref()
+                    {
+                        targets(mesh, part, &g, moving)
+                    } else {
+                        vec![]
+                    };
                     self.drag = Some(Drag {
+                        snap,
+                        targets,
+                        aligned: false,
                         grip: g,
                         screen,
                         from,
@@ -374,7 +467,7 @@ impl Overlay for PartGizmo {
             if let Some(p) = ui.input(|i| i.pointer.latest_pos())
                 && let Some(values) = drag.update(p, ui.input(|i| i.modifiers.shift))
             {
-                let label = format!("{}  {}", values[0].0, values[0].1);
+                let label = format!("{}  {}{}", values[0].0, values[0].1, if drag.aligned { " · Shape" } else { "" });
                 let text = painter.layout_no_wrap(label, egui::FontId::monospace(14.), Color32::WHITE);
                 let extent = text.size() + egui::vec2(12., 6.);
                 let left = if p.x + extent.x + 12. <= rect.right() { p.x + 12. } else { p.x - extent.x - 12. };
@@ -405,6 +498,9 @@ impl SolidView {
 mod tests {
     use super::*;
     fn cube(source: &str) -> Part {
+        part_and_mesh(source).0
+    }
+    fn part_and_mesh(source: &str) -> (Part, Mesh) {
         let mut files = scad_engine::MemoryFiles::default();
         files.insert("a.scad", source.as_bytes());
         let mut engine = scad_engine::Engine::default();
@@ -415,7 +511,19 @@ mod tests {
             options: Default::default(),
             cancelled: &|| false,
         });
-        engine.select(&out, [1., 1., 10.], [0., 0., 1.], &|| false).parts.pop().unwrap()
+        let part = engine.select(&out, [1., 1., 10.], [0., 0., 1.], &|| false).parts.pop().unwrap();
+        let geo = out.rendered.geometry.unwrap();
+        let Geometry::Solid(mesh) = geo.as_ref() else { panic!() };
+        (part, mesh.clone())
+    }
+    #[test]
+    fn only_the_moving_face_of_an_uncentered_cube_aligns_to_another_solid() {
+        let (part, mesh) = part_and_mesh("cube([20,15,10]); translate([24,0,0]) cube([5,5,5]);");
+        let handles = grips(&part, false);
+        assert!(targets(&mesh, &part, &handles[0], false).contains(&24.));
+        assert!(targets(&mesh, &part, &handles[1], false).is_empty());
+        assert!(targets(&mesh, &part, &handles[6], false).is_empty());
+        assert!(targets(&mesh, &part, &grips(&part, true)[0], true).contains(&4.));
     }
     #[test]
     fn box_handles_resize_proportionally_only_for_literal_dimensions() {
@@ -444,7 +552,18 @@ mod tests {
         };
         let grip = Grip { name: "Z", value: 0., at: V::ZERO, along: V::Z, axis: 2, proportional: vec![] };
         let ring = Ring::new(&grip, screen);
-        let mut drag = Drag { grip, screen, from: 175., angle: 175., ring: Some(ring), moving: false, scale: false };
+        let mut drag = Drag {
+            snap: Default::default(),
+            targets: vec![],
+            aligned: false,
+            grip,
+            screen,
+            from: 175.,
+            angle: 175.,
+            ring: Some(ring),
+            moving: false,
+            scale: false,
+        };
         for (r, fine, expected) in [(0.5, false, 45.), (1., false, 30.), (1.3, false, 28.), (1., true, 28.2)] {
             let pos = ring.point(203.2f64.to_radians(), r);
             assert_eq!(drag.update(pos, fine).unwrap()[0].1, expected);
@@ -464,9 +583,36 @@ mod tests {
         };
         let grip = grips(&cube("cube([20,15,10]);"), true).remove(0);
         let origin = grip.at;
-        let mut drag = Drag { grip, screen, from: 0., angle: 0., ring: None, moving: true, scale: false };
+        let mut drag = Drag {
+            snap: Snapping { mm: 0.5, ..Default::default() },
+            targets: vec![],
+            aligned: false,
+            grip,
+            screen,
+            from: 0.,
+            angle: 0.,
+            ring: None,
+            moving: true,
+            scale: false,
+        };
         let pos = screen.project(origin + V::X * 1.24);
         assert_eq!(drag.update(pos, false).unwrap()[0].1, 1.);
         assert_eq!(drag.update(pos, true).unwrap()[0].1, 1.25);
+        drag.snap.grid = false;
+        assert!((drag.update(pos, false).unwrap()[0].1 - 1.24).abs() < 0.001);
+        drag.targets = vec![1.3];
+        assert_eq!(drag.update(pos, false).unwrap()[0].1, 1.3);
+        assert!(drag.aligned);
+        drag.snap.shape = false;
+        assert!((drag.update(pos, false).unwrap()[0].1 - 1.24).abs() < 0.001);
+        drag.moving = false;
+        drag.snap.grid = true;
+        for (start, step, shrink) in [(0.8, 1., 0.6), (6., 10., 5.1)] {
+            drag.grip.value = start;
+            drag.snap.mm = step;
+            let point = screen.project(origin - V::X * shrink);
+            assert_eq!(drag.update(point, false).unwrap()[0].1, start);
+            assert!(drag.update(point, true).unwrap()[0].1 < start);
+        }
     }
 }

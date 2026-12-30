@@ -21,13 +21,9 @@ pub(super) fn bed(painter: &Painter, rect: Rect, camera: Camera, size: [u32; 2],
     }
 }
 
-pub(super) fn grid(painter: &Painter, rect: Rect, camera: Camera, size: [u32; 2], floor: f64, dark: bool) {
-    let Some(m) = camera.matrix(size) else { return };
-    let line = if dark { Color32::from_rgb(65, 74, 85) } else { Color32::from_rgb(195, 203, 213) };
-    let strong = if dark { Color32::from_rgb(88, 99, 113) } else { Color32::from_rgb(169, 180, 192) };
-    let (center, extent) = camera.focus_and_span();
+pub(super) fn spacing(mm_per_point: f64) -> (f64, f64, f32) {
     // Choose a 1/2/5 step near 24 logical pixels, independent of monitor scale.
-    let ideal = extent * 24. / f64::from(rect.height());
+    let ideal = (mm_per_point * 24.).max(1e-6);
     let base = 10_f64.powf(ideal.log10().floor());
     // Crossfade neighboring scales over a short zoom interval. Each grid stays
     // registered to the world origin, including when the camera pans.
@@ -41,6 +37,26 @@ pub(super) fn grid(painter: &Painter, rect: Rect, camera: Camera, size: [u32; 2]
     };
     let t = ((ratio / midpoint - 0.86) / 0.28).clamp(0., 1.) as f32;
     let blend = t * t * (3. - 2. * t);
+    (fine * base, coarse * base, blend)
+}
+
+pub(super) fn grid(painter: &Painter, rect: Rect, camera: Camera, size: [u32; 2], floor: f64, dark: bool) {
+    let Some(m) = camera.matrix(size) else { return };
+    let line = if dark { Color32::from_rgb(65, 74, 85) } else { Color32::from_rgb(195, 203, 213) };
+    let strong = if dark { Color32::from_rgb(88, 99, 113) } else { Color32::from_rgb(169, 180, 192) };
+    let (center, extent) = camera.focus_and_span();
+    let pixel = extent / f64::from(rect.height());
+    let snap = super::Snapping::get(painter.ctx());
+    let (fine, coarse, blend) = if snap.grid && snap.mm > 0. {
+        // At low zoom draw every nth snap line to avoid a solid wash of ink.
+        let required = (pixel * 13. / snap.mm).max(1.);
+        let base = 10_f64.powf(required.log10().floor());
+        let multiple = [1., 2., 5., 10.].into_iter().find(|n| base * n >= required).unwrap_or(10.);
+        let interval = snap.mm * base * multiple;
+        (interval, interval, 0.)
+    } else {
+        spacing(pixel)
+    };
     let point = |x: f64, y: f64| {
         let col = |i: usize| m[0][i] * x + m[1][i] * y + m[2][i] * floor + m[3][i];
         [col(0), col(1), col(3)]
@@ -49,7 +65,7 @@ pub(super) fn grid(painter: &Painter, rect: Rect, camera: Camera, size: [u32; 2]
         rect.center() + vec2((x / w) as f32 * rect.width() * 0.5, -(y / w) as f32 * rect.height() * 0.5)
     };
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    for (step, opacity) in [(fine * base, 1. - blend), (coarse * base, blend)] {
+    for (step, opacity) in [(fine, 1. - blend), (coarse, blend)] {
         if opacity <= 0. {
             continue;
         }
