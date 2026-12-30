@@ -332,7 +332,8 @@ impl Desktop {
             {
                 return false;
             }
-            if self.history.dirty() || ctx.memory(|m| m.focused().is_some()) {
+            if self.queue_pending() || self.history.dirty() || ctx.memory(|m| m.focused().is_some())
+            {
                 blur(ctx);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -494,7 +495,9 @@ impl Desktop {
             }
         }
         if let Some(action) = self.files.pending.take() {
-            if matches!(
+            if self.queue_pending() && !matches!(action, Action::Undo | Action::Redo) {
+                self.files.error = Some("A part is rendering for the queue. Wait for it to finish or cancel the render in Builder, then try again.".into());
+            } else if matches!(
                 action,
                 Action::Open
                     | Action::Import(..)

@@ -7,13 +7,14 @@ use std::{collections::HashMap, path::Path};
 pub(super) struct Flow {
     bindings: HashMap<u64, String>,
     choose: Option<Choice>,
-    notice: Option<String>,
+    pub(super) notice: Option<String>,
 }
 
 struct Choice {
     document: u64,
     design: Design,
     targets: Vec<Model>,
+    changes: Vec<String>,
 }
 
 fn candidates(models: &[Model], bound: Option<&String>, doc: &Document) -> Vec<Model> {
@@ -57,10 +58,15 @@ impl Design {
             .project_model
             .as_ref()
             .ok_or("Save this model in the project first.")?;
-        if !self.final_render
-            || self.saved != self.values
-            || !history.project().models.contains(model)
-        {
+        if self.requested_at != history.revision() && history.can_redo() {
+            return Err(
+                "Undo stopped the queue request. Redo your changes or add the part again.".into(),
+            );
+        }
+        if !history.project().models.contains(model) {
+            return Err(QUEUE_CHANGED.into());
+        }
+        if !self.final_render || self.saved != self.values {
             return Err("Render the current project part first.".into());
         }
         let mut scad = Snapshot::new(workbox_scad_ui::PrintPart {
@@ -111,22 +117,45 @@ impl Desktop {
             None => self.editor.current_model()?,
         };
         let document = current.document;
-        let design = Design::from_editor(ctx, current)?;
+        let mut design = Design::from_editor(ctx, current)?;
         let targets = candidates(
             &self.history.project().models,
             self.source.flow.bindings.get(&document),
             &design.doc,
         );
         let old = targets.first();
-        let unchanged = targets.len() == 1
-            && old.is_some_and(|m| {
-                m.matches(&design.doc) && m.open().is_ok_and(|(_, values)| values == design.values)
-            });
+        if let [m] = targets.as_slice()
+            && (m.matches(&design.doc) || self.source.flow.bindings.get(&document) == Some(&m.id))
+        {
+            design.based_on = m.origin.clone().or_else(|| m.based_on.clone());
+        }
+        let mut unchanged = false;
+        let changes: Vec<String> = targets
+            .iter()
+            .map(|m| {
+                let Ok((_, previous)) = m.open() else {
+                    return "Previous settings could not be read.".into();
+                };
+                unchanged =
+                    targets.len() == 1 && m.matches(&design.doc) && previous == design.values;
+                let changed: Vec<_> = previous
+                    .keys()
+                    .filter(|k| previous.get(*k) != design.values.get(*k))
+                    .cloned()
+                    .collect();
+                if changed.is_empty() {
+                    String::new()
+                } else {
+                    format!("Replaces saved values for {}", changed.join(", "))
+                }
+            })
+            .collect();
         if !targets.is_empty() && !unchanged {
             self.source.flow.choose = Some(Choice {
                 document,
                 design,
                 targets,
+                changes,
             });
             ctx.request_repaint();
             return Ok(());
@@ -148,7 +177,7 @@ impl Desktop {
         let part = design.project_model.as_ref().unwrap();
         self.source.flow.bindings.insert(document, part.id.clone());
         design.github.clone_from(&part.origin);
-        self.custom = Some(design);
+        self.activate_part(design);
         self.source.cancel();
         self.tab = Tab::Document;
         self.error = None;
@@ -173,14 +202,7 @@ impl Desktop {
                         let n = self.history.project().models.iter().position(|p| p.id == m.id).map(|n| n+1).unwrap_or_default();
                         ui.strong(format!("Part {n} · {} · {}", m.entry, &m.revision()[..8]));
                         if !m.matches(&c.design.doc) { ui.label("Source files changed."); }
-                        if let Ok((_, old)) = m.open() {
-                            let changed: Vec<_> = old.keys().filter(|k| old.get(*k) != c.design.values.get(*k)).cloned().collect();
-                            if !changed.is_empty() {
-                                ui.label(format!("Replaces saved values for {}", changed.join(", ")));
-                            }
-                        } else {
-                            ui.label("Previous settings could not be read.");
-                        }
+                        if !c.changes[index].is_empty() { ui.label(&c.changes[index]); }
                         if ui.button(format!("Replace part {n}")).clicked() { pick = Some(Some(index)); }
                     }
                 });
@@ -390,11 +412,18 @@ mod tests {
         };
         assert_eq!(copies, 2);
         assert_eq!(scad.model.as_ref().unwrap().revision, first.revision());
+        a.requested_at = h.revision();
+        h.set_layout(crate::layout::Layout::example()).unwrap();
+        h.undo();
+        assert!(a.queue_part(&mut h).unwrap_err().contains("Undo"));
+        assert!(h.can_redo());
+        h.redo();
         let mut b = design("cube(7);");
         b.commit_target(&mut h, Some(&first)).unwrap();
         let next = h.project().models[0].clone();
         assert_eq!(next.id, first.id);
         assert_ne!(next.revision(), first.revision());
+        assert_eq!(a.queue_part(&mut h).unwrap_err(), QUEUE_CHANGED);
         assert!(h.replace_model(&first, next.clone()).is_err());
         h.undo();
         assert_eq!(h.project().models[0], first);

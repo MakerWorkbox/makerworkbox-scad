@@ -6,6 +6,7 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Default)]
 pub struct Source {
     flow: workflow::Flow,
+    finishing: Vec<Design>,
     models: bool,
     compact_preview: Option<bool>,
     library: library::Browser,
@@ -87,12 +88,14 @@ enum EditorSource {
 pub struct Design {
     replacing: Option<(usize, crate::queue::Snapshot)>,
     queue_requested: bool,
+    requested_at: u64,
     project_model: Option<Model>,
     sample: bool,
     in_library: bool,
     editor_source: Option<EditorSource>,
     doc: Arc<Document>,
     github: Option<String>,
+    based_on: Option<String>,
     displayed: bool,
     saved: Overrides,
     values: Overrides,
@@ -124,18 +127,36 @@ impl Design {
     }
     pub(crate) fn leave_builder(&mut self) {
         self.replacing = None;
-        self.queue_requested = false;
+    }
+    fn advance(&mut self, ui: &Ui, frame: &eframe::Frame, history: &mut project::History) {
+        self.update(ui, frame);
+        if self.queue_requested && (self.ready() || self.error.is_some()) {
+            self.queue_requested = false;
+            if self.error.is_none() {
+                let update = self.replacing.is_some();
+                self.file_error = self.queue_part(history).err();
+                if self.file_error.is_none() {
+                    if update {
+                        shell::navigate(ui.ctx(), Tab::Queue);
+                    } else {
+                        shell::navigation::queued(ui.ctx());
+                    }
+                }
+            }
+        }
     }
     fn new(ctx: &egui::Context, doc: Document, values: Overrides) -> Self {
         Self {
             project_model: None,
             replacing: None,
             queue_requested: false,
+            requested_at: 0,
             sample: false,
             in_library: false,
             editor_source: None,
             doc: Arc::new(doc),
             github: None,
+            based_on: None,
             displayed: false,
             saved: values.clone(),
             values,
@@ -155,7 +176,11 @@ impl Design {
     fn record(&mut self, history: &mut crate::project::History) -> Result<(), String> {
         let model = match &self.project_model {
             Some(m) => m.with_values(&self.doc, &self.values)?,
-            None => Model::new(&self.doc, &self.values, self.github.clone())?,
+            None => {
+                let mut m = Model::new(&self.doc, &self.values, self.github.clone())?;
+                m.based_on.clone_from(&self.based_on);
+                m
+            }
         };
         history.put_model(model.clone())?;
         self.project_model = Some(model);
@@ -472,7 +497,44 @@ pub(crate) fn save_file(name: &str, ext: &str, bytes: &[u8]) -> Result<bool, Str
     Ok(true)
 }
 
+const QUEUE_CHANGED: &str = "The part changed before it was queued. Add it again.";
+
 impl Desktop {
+    pub(crate) fn queue_pending(&self) -> bool {
+        self.custom.as_ref().is_some_and(|d| d.queue_requested) || !self.source.finishing.is_empty()
+    }
+    pub(crate) fn finish_prints(&mut self, ui: &Ui, frame: &eframe::Frame) {
+        if !matches!(self.tab, Tab::Gallery | Tab::Document)
+            && let Some(d) = self.custom.as_mut().filter(|d| d.queue_requested)
+        {
+            d.advance(ui, frame, &mut self.history);
+            if !d.queue_requested
+                && let Some(error) = d.error.as_ref().or(d.file_error.as_ref())
+            {
+                self.source.flow.notice =
+                    Some(format!("Couldn't queue {}. {error}", d.doc.entry()));
+            }
+        }
+        self.source.finishing.retain_mut(|d| {
+            d.advance(ui, frame, &mut self.history);
+            if !d.queue_requested
+                && let Some(error) = d.error.as_ref().or(d.file_error.as_ref())
+            {
+                self.source.flow.notice =
+                    Some(format!("Couldn't queue {}. {error}", d.doc.entry()));
+            }
+            d.queue_requested
+        });
+    }
+
+    fn activate_part(&mut self, d: Design) {
+        if let Some(previous) = self.custom.replace(d)
+            && previous.queue_requested
+        {
+            self.source.finishing.push(previous);
+        }
+    }
+
     fn accept_design(
         &mut self,
         ctx: &egui::Context,
@@ -488,13 +550,16 @@ impl Desktop {
         let Some(active) = self.custom.as_ref().and_then(|d| d.project_model.as_ref()) else {
             return;
         };
-        let Some(model) = self
+        let model = self
             .history
             .project()
             .models
             .iter()
-            .find(|m| m.id == active.id)
-        else {
+            .find(|m| m.id == active.id);
+        if model != Some(active) && self.custom.as_ref().is_some_and(|d| d.queue_requested) {
+            self.source.flow.notice = Some(QUEUE_CHANGED.into());
+        }
+        let Some(model) = model else {
             self.custom = None;
             if matches!(self.tab, Tab::Document | Tab::Gallery) {
                 self.tab = Tab::Home;
@@ -527,7 +592,7 @@ impl Desktop {
                 return;
             }
             self.source.cancel();
-            self.custom = Some(d);
+            self.activate_part(d);
             self.tab = Tab::Document;
             self.error = None;
             ctx.request_repaint();
@@ -727,10 +792,30 @@ impl Desktop {
             let d = self.custom.as_mut().unwrap();
             if let Some((index, old)) = &d.replacing {
                 let [x, y, z] = old.size();
-                ui.strong(format!(
-                    "Part {} · {x:.1} × {y:.1} × {z:.1} mm queued",
-                    index + 1
-                ));
+                let copies = self
+                    .history
+                    .project()
+                    .jobs
+                    .get(*index)
+                    .map_or(0, crate::queue::Job::copies);
+                let new_size = match d.result.as_deref() {
+                    Some(Geometry::Solid(mesh)) => mesh
+                        .bounds()
+                        .map(|b| {
+                            let [a, b, c] = b.size();
+                            format!(" to {a:.1} × {b:.1} × {c:.1}")
+                        })
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                ui.add(
+                    egui::Label::new(format!(
+                        "Part {} · {x:.1} × {y:.1} × {z:.1}{new_size} mm · {copies} {}",
+                        index + 1,
+                        if copies == 1 { "copy" } else { "copies" }
+                    ))
+                    .truncate(),
+                );
                 shell::output_tools(ui, |ui| {
                     queue = ui
                         .add_enabled(
@@ -782,18 +867,20 @@ impl Desktop {
                     "Apply these values to the matching SCAD preview, or open an editable copy",
                 )
                 .clicked();
-            if ui
-                .selectable_label(d.ready() && !d.final_render, "Preview")
-                .clicked()
-            {
-                d.schedule(false);
-            }
-            if ui
-                .selectable_label(d.ready() && d.final_render, "Render")
-                .clicked()
-            {
-                d.schedule(true);
-            }
+            ui.add_enabled_ui(!d.queue_requested, |ui| {
+                if ui
+                    .selectable_label(d.ready() && !d.final_render, "Preview")
+                    .clicked()
+                {
+                    d.schedule(false);
+                }
+                if ui
+                    .selectable_label(d.ready() && d.final_render, "Render")
+                    .clicked()
+                {
+                    d.schedule(true);
+                }
+            });
 
             if d.running || d.due.is_some() {
                 ui.separator();
@@ -828,6 +915,9 @@ impl Desktop {
         let d = self.custom.as_mut().unwrap();
         if remove && let Some(model) = &d.project_model {
             self.history.remove_model(&model.id);
+            if d.queue_requested {
+                self.source.flow.notice = Some(QUEUE_CHANGED.into());
+            }
             self.custom = None;
             self.tab = Tab::Home;
             ui.ctx().request_repaint();
@@ -846,6 +936,7 @@ impl Desktop {
                 d.schedule(true);
             }
             d.queue_requested = true;
+            d.requested_at = self.history.revision();
         }
         if edit_source {
             self.error = self.edit_scad(ui.ctx()).err();
@@ -854,7 +945,13 @@ impl Desktop {
         let canvas = self.model_panel(ui, "local-parameters", |app, ui| {
             let d = app.custom.as_mut().unwrap();
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add_enabled_ui(d.replacing.is_none(), |ui| d.fields(ui));
+                if d.replacing.is_some() {
+                    ui.label("Review the current revision here. To change its values, cancel and choose Open in Builder.");
+                }
+                if d.queue_requested {
+                    ui.label("Rendering this part for the queue…");
+                }
+                ui.add_enabled_ui(d.replacing.is_none() && !d.queue_requested, |ui| d.fields(ui));
             });
         });
         let d = self.custom.as_mut().unwrap();
@@ -864,21 +961,7 @@ impl Desktop {
         {
             d.file_error = Some(e);
         }
-        d.update(ui, frame);
-        if d.queue_requested && (d.ready() || d.error.is_some()) {
-            d.queue_requested = false;
-            if d.error.is_none() {
-                let update = d.replacing.is_some();
-                d.file_error = d.queue_part(&mut self.history).err();
-                if d.file_error.is_none() {
-                    if update {
-                        shell::navigate(ui.ctx(), Tab::Queue);
-                    } else {
-                        shell::navigation::queued(ui.ctx());
-                    }
-                }
-            }
-        }
+        d.advance(ui, frame, &mut self.history);
         canvas.show(ui, |ui| {
             if self.tab == Tab::Document
                 && let Some(e) = &self.error

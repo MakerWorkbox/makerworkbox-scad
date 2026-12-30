@@ -445,6 +445,7 @@ impl eframe::App for Desktop {
         if let Some(next) = shell::switch(ui.ctx()) {
             self.tab = next;
         }
+        self.finish_prints(ui, frame);
         self.workflow(ui.ctx());
         if self.batch.saving.is_some() {
             self.tab = Tab::Queue;
