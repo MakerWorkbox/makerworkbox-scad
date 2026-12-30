@@ -66,6 +66,13 @@ fn matches(query: &str) -> Vec<Item> {
             });
         }
     }
+    if super::PILOT {
+        entries.push(Item {
+            title: "Planner · Baseplate",
+            keywords: "gridclick drawer baseplates tiles",
+            target: Target::Workspace(Tab::Baseplates),
+        });
+    }
     entries.push(Item {
         title: "Planner grid",
         keywords: "gridfinity half grid spacing edge strips x y blocked cells HF half bins pairs",
@@ -116,6 +123,7 @@ fn matches(query: &str) -> Vec<Item> {
 fn detail(target: Target) -> &'static str {
     match target {
         Target::Workspace(_) => "Workspace",
+        Target::Group(Tab::Baseplates, _) => "Planner · Baseplate",
         Target::Group(tab, _) => app(tab).name,
         _ => "Command",
     }

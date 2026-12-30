@@ -6,6 +6,7 @@ use eframe::egui::{self, Button, Ui};
 struct Navigation {
     current: Tab,
     model: Tab,
+    planner: Tab,
     previous: Tab,
     copies: u16,
 }
@@ -15,6 +16,7 @@ impl Navigation {
         Self {
             current: Tab::Home,
             model: Tab::Home,
+            planner: Tab::Layout,
             previous: Tab::Home,
             copies: 0,
         }
@@ -24,7 +26,8 @@ impl Navigation {
         self.copies = copies;
         match tab {
             Tab::Queue | Tab::Cuts => return,
-            Tab::Scad | Tab::Layout => {}
+            Tab::Layout | Tab::Baseplates => self.planner = tab,
+            Tab::Scad => {}
             _ => self.model = tab,
         }
         self.previous = tab;
@@ -82,9 +85,9 @@ pub(super) fn bar(ui: &mut Ui) {
         ),
         (
             "Planner",
-            Tab::Layout,
+            n.planner,
             Icon::SquareSplitHorizontal,
-            "Arrange bins in drawers and cases",
+            "Arrange bins and size a drawer baseplate",
         ),
         (
             "SCAD",

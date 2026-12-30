@@ -116,7 +116,9 @@ impl Bin {
             && d % 2 == 0
             && self
                 .grid_shape
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .all(|r| r[0] == r[1] && (r[0] & 0x5555) << 1 == r[0] & 0xaaaa);
         let step = if whole { 2 } else { 1 };
         let mut pads = Vec::new();

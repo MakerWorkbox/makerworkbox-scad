@@ -30,7 +30,7 @@ On Windows the folder is `%LOCALAPPDATA%\MakerWorkbox\Models`. All desktop proje
 
 Use **File > Save** (Ctrl+S) to save an editable `.mwb` project. Use **Save as** (Ctrl+Shift+S) for another copy. Open a project with Ctrl+O or select **File > Recent**. To open a project from Windows Explorer, choose **Open with** and select Maker Workbox Desktop. After an interruption, check Builder for recovery copies and save the one you want to keep.
 
-Press Ctrl+K to find a workspace, command, or property group. For example, search for `puzzle` and press Enter to open **Joints and edges** in Baseplates. In Bins, turn on **Cutaway** to check the interior without changing the exported model.
+Press Ctrl+K to find a workspace, command, or property group. For example, search for `puzzle` and press Enter to open **Joints and edges** in **Planner** under **Baseplate**. In Bins, turn on **Cutaway** to check the interior without changing the exported model.
 
 ### Continue a web project on desktop
 
@@ -42,7 +42,7 @@ The import creates a separate copy. Browser print queues, cases, and enclosures 
 
 Select the printer on the toolbar. The default is **Bambu Lab H3C**. Choose a model, adjust its settings, and select **Apply**. Select the printer name to edit or remove it. The fit check compares the model bounds with the nominal build volume at 0° and 90°. Check margins, supports, and other orientations in your slicer. The preferred slicer is saved with the project.
 
-In **Planner**, use **Manage** to create, duplicate, rename or delete a drawer. Select a drawer in **Cabinet** to switch layouts. Each drawer keeps its bins, baseplate, case and case interior. **Save project** saves the whole cabinet. The printer, label library, bin designer and queue are shared.
+In **Planner**, select **Bins** to arrange a drawer or **Baseplate** to fit and split its baseplate for printing. Use **Manage** in **Bins** to create, duplicate, rename or delete a drawer. Select a drawer in **Cabinet** to switch layouts. Each drawer keeps its bins, baseplate, case and case interior. **Save project** saves the whole cabinet. The printer, label library, bin designer and queue are shared.
 
 Use **Planner > Manage** to import or export the active layout as CSV. Start with [bins.csv](examples/bins.csv). Enter width and depth in cells. For an HF half bin, use `width=1` and `depth=0.5` to split the long edge. Gridfinity supports half cells on both axes. Use `height_u` for Gridfinity or `height_mm` for HF. Leave `x`, `y` and `section` blank for automatic placement. Gridfinity rows without positions follow the drawer’s **Half grid** settings. For example, 1.5-cell-wide bins start two cells apart until you enable **X**. For fixed positions, use one bin per row, starting at (1, 1) in each section (Main, Left or Right). Import replaces the active layout’s bins after confirmation. Undo restores them.
 
@@ -153,7 +153,9 @@ Choose **Model > Save design as** for a `.mwdesign` file. It stores parameter va
 
 ## Match a drawer and baseplate
 
-Select **Use layout** in Baseplates or **Use baseplate** in Planner. Each action copies the current Gridfinity dimensions, alignment and reserved borders once. Apply pending dimensions first. If the new grid would displace a bin, Planner keeps the original layout. Half cells reserve 21 mm of solid border on the baseplate.
+In **Planner**, switch between **Bins** and **Baseplate** for a Gridfinity drawer. Apply pending dimensions first. New drawers share their size, alignment and borders with the plate. Changes to either view update both together when they fit. **Undo** restores both. Parts already in the print queue keep their original dimensions.
+
+If the saved dimensions differ or a smaller plate would displace a bin, Planner keeps the two sizes separate. Choose **Use drawer size** in **Baseplate** or **Use baseplate size** in **Bins** to match them. The plate has solid 21 mm borders. Move bins off the edge strips and clear blocked cells before matching sizes. HF organizers and case interiors use their own layouts.
 
 ## Design an SBC enclosure
 

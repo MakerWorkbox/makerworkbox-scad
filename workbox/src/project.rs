@@ -643,7 +643,79 @@ pub struct History {
     revision: u64,
 }
 
+impl Project {
+    pub fn new_drawer_project() -> Self {
+        let layout = Layout::default();
+        Self {
+            baseplate: Baseplate::default().for_drawer(&layout),
+            layout,
+            ..Default::default()
+        }
+    }
+
+    pub fn plate_matches_drawer(&self) -> bool {
+        self.layout.case.is_none() && self.baseplate == self.baseplate.for_drawer(&self.layout)
+    }
+}
+impl Baseplate {
+    pub(crate) fn for_drawer(self, layout: &Layout) -> Self {
+        Self {
+            size: [layout.width, layout.depth],
+            alignment: layout.alignment,
+            half_edges: layout.half_edges,
+            ..self
+        }
+    }
+}
+
 impl History {
+    /// Keep a matched Gridfinity drawer and plate together in one undo step.
+    /// An incompatible edit must never displace a bin or overwrite a separate design.
+    pub fn edit_drawer(&mut self, layout: Layout) -> Result<(), String> {
+        layout.validate()?;
+        let mut baseplate = self.current.baseplate;
+        if self.current.plate_matches_drawer()
+            && layout.case.is_none()
+            && layout.check_plate_borders().is_ok()
+        {
+            let next = baseplate.for_drawer(&layout);
+            if next != baseplate
+                && next
+                    .plan(crate::baseplate::bed(self.current.printer.as_ref()))
+                    .is_ok()
+            {
+                baseplate = next;
+            }
+        }
+        self.commit(Project {
+            layout,
+            baseplate,
+            ..self.current.clone()
+        });
+        Ok(())
+    }
+    pub fn edit_plate(&mut self, baseplate: Baseplate) -> Result<(), String> {
+        baseplate.validate()?;
+        let mut layout = self.current.layout.clone();
+        if self.current.plate_matches_drawer()
+            && layout.check_plate_borders().is_ok()
+            && baseplate != baseplate.for_drawer(&layout)
+        {
+            let mut candidate = layout.clone();
+            [candidate.width, candidate.depth] = baseplate.size;
+            candidate.alignment = baseplate.alignment;
+            candidate.half_edges = baseplate.half_edges;
+            if candidate.validate().is_ok() && candidate.check_plate_borders().is_ok() {
+                layout = candidate;
+            }
+        }
+        self.commit(Project {
+            layout,
+            baseplate,
+            ..self.current.clone()
+        });
+        Ok(())
+    }
     pub fn bin(&self) -> Bin {
         self.current.bin.clone()
     }
@@ -916,12 +988,7 @@ impl History {
             return Err("Select a Gridfinity drawer to copy its size.".into());
         }
         layout.check_plate_borders()?;
-        let plate = Baseplate {
-            size: [layout.width, layout.depth],
-            alignment: layout.alignment,
-            half_edges: layout.half_edges,
-            ..self.current.baseplate
-        };
+        let plate = self.current.baseplate.for_drawer(layout);
         plate.plan(crate::baseplate::bed(self.current.printer.as_ref()))?;
         self.set_baseplate(plate)
     }
@@ -1128,6 +1195,54 @@ mod tests {
         h.choose_bin_system(true).unwrap();
         assert_eq!(h.bin(), crate::hf::Case::Medium.bin());
     }
+    #[test]
+    fn planner_shares_dimensions_as_one_edit_without_changing_queued_parts() {
+        let mut h = History::default();
+        let blank = Project::new_drawer_project();
+        assert!(blank.plate_matches_drawer());
+        h.load(blank.clone());
+        let mut drawer = blank.layout.clone();
+        drawer.width = 441.;
+        drawer.half_edges[3] = true;
+        drawer.alignment = [0.5, 0.5];
+        drawer
+            .tiles
+            .push(crate::layout::Tile::new(8, 0, drawer.new_bin(2, 1)));
+        h.edit_drawer(drawer).unwrap();
+        assert!(h.project().plate_matches_drawer());
+        assert_eq!(h.project().baseplate.size, [441., 294.]);
+        h.undo();
+        assert_eq!(h.project(), &blank);
+        h.redo();
+        h.queue_baseplate(None, false).unwrap();
+        let before = h.project().clone();
+        let mut plate = before.baseplate;
+        plate.size[1] = 336.;
+        h.edit_plate(plate).unwrap();
+        assert_eq!(h.project().layout.depth, 336.);
+        assert_eq!(h.project().jobs, before.jobs);
+        h.undo();
+        assert_eq!(h.project(), &before);
+        plate.size[0] = 210.;
+        h.edit_plate(plate).unwrap();
+        assert_eq!(h.project().layout, before.layout);
+        assert!(!h.project().plate_matches_drawer());
+        let mut drawer = before.layout.clone();
+        drawer.depth = 252.;
+        h.edit_drawer(drawer).unwrap();
+        assert_eq!(h.project().baseplate, plate);
+        h.baseplate_from_layout().unwrap();
+        assert!(h.project().plate_matches_drawer());
+        let plate = h.project().baseplate;
+        let mut drawer = h.project().layout.clone();
+        drawer.reserved_cells.insert([0, 0]);
+        drawer.depth = 294.;
+        h.edit_drawer(drawer).unwrap();
+        assert_eq!(h.project().baseplate, plate);
+        h.edit_drawer(Layout::hf_example()).unwrap();
+        assert_eq!(h.project().baseplate, plate);
+    }
+
     #[test]
     fn sync_drawer_and_plate_preserves_bins_and_settings() {
         let mut h = History::default();

@@ -15,9 +15,16 @@ pub(super) struct Gesture {
     before: Box<Layout>,
 }
 
+#[derive(PartialEq)]
+struct DraftTarget {
+    case: Option<Case>,
+    bounds: [[u8; 2]; 2],
+    edited: Option<(usize, Cells)>,
+}
+
 #[derive(Default)]
 pub(super) struct Draft {
-    target: Option<(Option<Case>, Option<(usize, Cells)>)>,
+    target: Option<DraftTarget>,
     steps: Vec<Cells>,
     index: usize,
 }
@@ -116,10 +123,13 @@ impl Planner {
             .selected
             .filter(|_| self.bin_panel)
             .and_then(|i| Some((i, Cells::for_tile(p.tiles.get(i)?).ok()?)));
-        let target = Some((p.case, edited.clone()));
-        if (self.bin_panel && edited.is_none())
-            || (self.draft.target.is_some() && self.draft.target != target)
-        {
+        let missing = self.bin_panel && edited.is_none();
+        let target = Some(DraftTarget {
+            case: p.case,
+            bounds: p.regions()[0].bounds(),
+            edited,
+        });
+        if missing || (self.draft.target.is_some() && self.draft.target != target) {
             self.draft = Draft::default();
             self.footprint = None;
             self.drag = None;

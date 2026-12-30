@@ -452,6 +452,11 @@ impl eframe::App for Desktop {
         } else if self.editor.project_busy() {
             self.tab = Tab::Scad;
         }
+        let unfinished = self.tab == Tab::Baseplates
+            && self.planner.pending_edits(&self.history.project().layout);
+        if unfinished {
+            self.tab = Tab::Layout;
+        }
         if old_tab != self.tab {
             if matches!(old_tab, Tab::Gallery | Tab::Document)
                 && !matches!(self.tab, Tab::Gallery | Tab::Document)
@@ -472,6 +477,9 @@ impl eframe::App for Desktop {
             }
 
             self.error = None;
+        }
+        if unfinished {
+            self.error = Some("Finish the current drawer edit before opening Baseplate.".into());
         }
         if let Some(session) = &self.session
             && !session.permits(self.tab)
@@ -1134,6 +1142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cc.egui_ctx.set_zoom_factor(scale);
             }
             let mut history = History::default();
+            history.load(project::Project::new_drawer_project());
             if flags.iter().any(|v| v == "--snap-label") && !mcp {
                 history.load(project::Project {
                     bin: bin::Bin::web_preset(),

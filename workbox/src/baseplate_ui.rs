@@ -44,6 +44,72 @@ impl Plates {
     }
 }
 use crate::shell::dimension;
+
+/// Keep the model and linked drawer at the previous size until input completes.
+/// A transient value such as the first digit must never unlink the two.
+fn plate_dimension(ui: &mut Ui, label: &str, value: &mut f64) {
+    let id = ui.scope_id().with(("plate-size", label));
+    let mut draft = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(*value);
+    let response = shell::field_response(ui, label, |ui| {
+        ui.add_sized(
+            [ui.available_width(), workbox_cad_ui::theme::ROW],
+            egui::DragValue::new(&mut draft)
+                .range(42.0..=2000.)
+                .speed(0.1)
+                .suffix(" mm")
+                .update_while_editing(false),
+        )
+    });
+    if response.dragged() {
+        ui.data_mut(|d| d.insert_temp(id, draft));
+    } else {
+        ui.data_mut(|d| d.remove::<f64>(id));
+        if response.changed() || response.drag_stopped() {
+            *value = draft;
+        }
+    }
+}
+
+#[test]
+fn typing_a_width_preserves_the_drawer_link() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = crate::project::History::default();
+    let mut project = crate::project::Project::new_drawer_project();
+    project
+        .layout
+        .tiles
+        .push(crate::layout::Tile::new(8, 0, project.layout.new_bin(2, 1)));
+    h.load(project);
+    let mut app = Harness::builder()
+        .with_context_setup(shell::fonts)
+        .build_ui_state(
+            |ui, h| {
+                let mut plate = h.project().baseplate;
+                plate_dimension(ui, "Width", &mut plate.size[0]);
+                if h.project().baseplate != plate {
+                    h.edit_plate(plate).unwrap();
+                }
+            },
+            h,
+        );
+    app.run();
+    app.get_by_role(egui::Role::SpinButton).click();
+    app.run_steps(3);
+    assert!(app.ctx.egui_wants_keyboard_input());
+    for c in ["4", "6", "2"] {
+        app.input_mut().events.push(egui::Event::Text(c.into()));
+        app.run();
+        assert_eq!(app.state().project().layout.width, 420.);
+        assert!(app.state().project().plate_matches_drawer());
+    }
+    app.key_press(egui::Key::Enter);
+    app.run();
+    assert_eq!(app.state().project().layout.width, 462.);
+    assert!(app.state().project().plate_matches_drawer());
+    app.state_mut().undo();
+    assert_eq!(app.state().project().layout.width, 420.);
+}
+
 impl Desktop {
     pub fn baseplate_ui(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         let project = self.history.project();
@@ -62,21 +128,10 @@ impl Desktop {
         let mut queue = false;
         let mut export = None;
         crate::shell::tools(ui, self.mark.id(), crate::Tab::Baseplates, |ui| {
-            ui.strong("GridClick");
-            ui.weak(format!("{} × {} mm", bed[0], bed[1]));
-            let drawer = &self.history.project().layout;
-            use_layout = ui
-                .add_enabled(
-                    drawer.case.is_none() && !self.planner.pending_size(drawer),
-                    Button::new("Use layout"),
-                )
-                .on_hover_text(
-                    "Copy the drawer size, grid alignment, and half cells as solid borders.",
-                )
-                .on_disabled_hover_text(
-                    "Select a Gridfinity drawer and apply its dimensions first.",
-                )
-                .clicked();
+            self.planner.drawer_views(ui, self.history.project(), true);
+            if ui.available_width() > 500. {
+                ui.weak(format!("Bed · {} × {} mm", bed[0], bed[1]));
+            }
             let count = plan.as_ref().map_or(0, Vec::len);
             let single = current.1.is_some() || count == 1;
             let ready = self.plates.requested == Some(current);
@@ -99,14 +154,6 @@ impl Desktop {
                 self.printer_button(ui);
             });
         });
-        if use_layout {
-            self.error = self.history.baseplate_from_layout().err();
-            if self.error.is_none() {
-                self.plates.selected = None;
-                plate = self.history.project().baseplate;
-                plan = plate.plan(bed);
-            }
-        }
         let canvas = self.model_panel(ui, "baseplate-settings", |app, ui| {
             let project = app.history.project();
             let state = &mut app.plates;
@@ -115,6 +162,20 @@ impl Desktop {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.;
 
+                    let drawer = &project.layout;
+                    ui.strong(&project.cabinet.active);
+                    if drawer.case.is_some() {
+                        ui.small("HF organizers don't use Gridfinity baseplates. This plate is separate.");
+                    } else if let Err(error) = drawer.check_plate_borders() {
+                        ui.colored_label(ui.visuals().warn_fg_color,error);
+                    } else if project.plate_matches_drawer() {
+                        ui.small("Size, alignment and borders are shared with the drawer.");
+                    } else {
+                        ui.small(format!("Separate drawer · {} × {} mm",drawer.width,drawer.depth));
+                        use_layout = ui.add_enabled(!app.planner.pending_edits(drawer), Button::new("Use drawer size"))
+                            .on_hover_text("Copy the drawer size, alignment and borders to the plate.")
+                            .on_disabled_hover_text("Apply your dimensions in Bins first.").clicked();
+                    }
                     if project.printer.is_none() && !project.jobs.is_empty() {
                         ui.small(
                             "Adding a baseplate sets the whole queue to the H3C \
@@ -123,19 +184,23 @@ impl Desktop {
                     }
 
                     ui.horizontal(|ui| {
-                        shell::section(ui, "Drawer dimensions");
+                        shell::section(ui, "Baseplate dimensions");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .button("Reset")
                                 .on_hover_text("Reset all baseplate settings")
                                 .clicked()
                             {
-                                plate = Baseplate::default();
+                                plate = if project.plate_matches_drawer() {
+                                    Baseplate::default().for_drawer(drawer)
+                                } else {
+                                    Baseplate::default()
+                                };
                             }
                         });
                     });
-                    dimension(ui, "Width", &mut plate.size[0], 42., 2000.);
-                    dimension(ui, "Depth", &mut plate.size[1], 42., 2000.);
+                    plate_dimension(ui, "Width", &mut plate.size[0]);
+                    plate_dimension(ui, "Depth", &mut plate.size[1]);
                     if shell::group(
                         ui,
                         "Solid borders (21 mm)",
@@ -230,11 +295,43 @@ impl Desktop {
                     }
                 });
         });
-        let project = self.history.project();
-        let state = &mut self.plates;
-        if plate != project.baseplate {
-            self.error = self.history.set_baseplate(plate).err();
+        let before = &self.history.project().layout;
+        let resize_drawer = !self.planner.pending_edits(before);
+        let changes_layout = self.history.project().plate_matches_drawer() && resize_drawer;
+        if use_layout {
+            self.error = self.history.baseplate_from_layout().err();
+        } else if plate != self.history.project().baseplate {
+            self.error = if changes_layout {
+                self.history.edit_plate(plate)
+            } else {
+                self.history.set_baseplate(plate)
+            }
+            .err();
         }
+        if changes_layout && self.error.is_none() && !self.history.project().plate_matches_drawer()
+        {
+            self.error=Some("This plate doesn't fit the current layout. The drawer and its bins kept their sizes.".into());
+        }
+        let saved = self.history.project().baseplate;
+        if saved != plate || self.history.revision() != current.0 {
+            plate = saved;
+            plan = plate.plan(bed);
+            if changes_layout {
+                self.planner.plate_resized();
+            }
+            if let Ok(parts) = &plan
+                && self
+                    .plates
+                    .selected
+                    .is_some_and(|id| !parts.iter().any(|part| part.id == id))
+            {
+                self.plates.selected = None;
+            }
+            queue = false;
+            export = None;
+            ui.ctx().request_repaint();
+        }
+        let state = &mut self.plates;
         let key = (self.history.revision(), state.selected, state.peel);
         let count = plan.as_ref().map_or(0, Vec::len);
         if state.requested != Some(key) {

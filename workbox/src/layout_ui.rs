@@ -95,6 +95,10 @@ impl Planner {
         self.placement_error = None;
         self.dimensions = None;
     }
+    pub(crate) fn pending_edits(&self, layout: &Layout) -> bool {
+        self.footprint.is_some() || self.pending_size(layout)
+    }
+
     pub fn pending_size(&self, layout: &Layout) -> bool {
         !self.interior
             && self
@@ -619,13 +623,25 @@ impl Planner {
             if !t.bin.rectangular()
                 && let Ok(cells) = Cells::for_tile(t)
             {
-                for [x, y, w, d] in cells.rectangles(p) {
-                    paint.rect(
-                        Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(1.),
-                        3,
-                        color.gamma_multiply(0.6),
-                        egui::Stroke::new(1., color),
-                        egui::StrokeKind::Inside,
+                let rects = cells.rectangles(p);
+                let tint = if selected || hovered == Some(i) {
+                    0.65
+                } else {
+                    0.45
+                };
+                let fill = color.gamma_multiply(tint);
+                let fill = Color32::from_rgb(fill.r(), fill.g(), fill.b());
+                for &[x, y, w, d] in &rects {
+                    paint.rect_filled(
+                        Rect::from_min_max(point(x, y), point(x + w, y + d)),
+                        0,
+                        fill,
+                    );
+                }
+                for edge in Cells::outline(&rects) {
+                    paint.line_segment(
+                        edge.map(|[x, y]| point(x, y)),
+                        Stroke::new(if selected { 2. } else { 1. }, color),
                     );
                 }
                 continue;
@@ -700,43 +716,84 @@ impl Planner {
     }
 }
 
+impl Planner {
+    pub(crate) fn drawer_views(
+        &mut self,
+        ui: &mut Ui,
+        project: &crate::project::Project,
+        plate: bool,
+    ) {
+        let hf = project.layout.case.is_some();
+        let mut labels = vec![if hf { "HF bins" } else { "Bins" }];
+        if !hf || plate {
+            labels.push("Baseplate");
+        }
+        if project.interior.is_some() {
+            labels.push("Case interior");
+        }
+        if labels.len() == 1 {
+            ui.strong(project.layout.case.unwrap().name());
+            return;
+        }
+        let current = if plate {
+            1
+        } else if self.interior {
+            labels.len() - 1
+        } else {
+            0
+        };
+        let width = if labels.len() > 2 { 276. } else { 158. };
+        let pending = self.pending_edits(&project.layout);
+        let next = ui
+            .add_enabled_ui(!pending, |ui| {
+                crate::shell::tab_strip(ui, width, &labels, current)
+            })
+            .inner;
+        if current != next {
+            if next == 1 && !hf {
+                crate::shell::navigate(ui.ctx(), Tab::Baseplates);
+            } else {
+                let interior = next != 0;
+                if interior != self.interior {
+                    *self = if interior {
+                        Self::interior()
+                    } else {
+                        Self::default()
+                    };
+                }
+                if plate {
+                    crate::shell::navigate(ui.ctx(), Tab::Layout);
+                }
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    pub(crate) fn plate_resized(&mut self) {
+        self.dimensions = None;
+        self.drag = None;
+        self.resize = None;
+    }
+}
+
 impl Desktop {
     pub fn layout_ui(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         if self.history.project().interior.is_none() && self.planner.interior {
             self.planner = Planner::default();
         }
         crate::shell::tools(ui, self.mark.id(), crate::Tab::Layout, |ui| {
-            if self.history.project().interior.is_some() {
-                let interior = crate::shell::tab_strip(
-                    ui,
-                    224.,
-                    &["Drawer / HF", "Case interior"],
-                    usize::from(self.planner.interior),
-                ) == 1;
-                if interior != self.planner.interior {
-                    self.planner = if interior {
-                        Planner::interior()
-                    } else {
-                        Planner::default()
-                    };
-                }
-                if self.planner.interior && ui.button("Return to case").clicked() {
-                    self.case.reset();
-                    self.tab = Tab::Cases;
-                    ui.ctx().request_repaint();
-                }
-            } else {
-                ui.strong(
-                    self.history
-                        .project()
-                        .layout
-                        .case
-                        .map_or("Gridfinity drawer", Case::name),
-                );
+            self.planner.drawer_views(ui, self.history.project(), false);
+            if self.planner.interior && ui.button("Return to case").clicked() {
+                self.case.reset();
+                self.tab = Tab::Cases;
+                ui.ctx().request_repaint();
             }
             let active = self.planner.plan(self.history.project());
             if ui
-                .add_enabled(!active.tiles.is_empty(), Button::new("Labels…"))
+                .add_enabled(
+                    self.planner.footprint.is_none() && !active.tiles.is_empty(),
+                    Button::new("Labels…"),
+                )
                 .on_hover_text("Edit labels for every bin in this layout")
                 .clicked()
             {
@@ -747,33 +804,17 @@ impl Desktop {
                     self.planner.interior,
                 ));
             }
-            let drawer = &self.history.project().layout;
-            if !self.planner.interior
-                && drawer.case.is_none()
-                && ui
-                    .add_enabled(
-                        !self.planner.pending_size(drawer),
-                        Button::new("Use baseplate"),
-                    )
-                    .on_hover_text(
-                        "Copy the baseplate size, grid alignment, and borders. Keep all bins.",
-                    )
-                    .on_disabled_hover_text("Apply your drawer dimensions first.")
-                    .clicked()
-            {
-                self.error = self.history.layout_from_baseplate().err();
-                if self.error.is_none() {
-                    self.planner.clear_selection();
-                }
-            }
             crate::shell::output_tools(ui, |ui| {
                 let p = self.history.project();
                 if ui
                     .add_enabled(
-                        !self.planner.plan(p).tiles.is_empty(),
+                        self.planner.footprint.is_none() && !self.planner.plan(p).tiles.is_empty(),
                         primary("Add to queue"),
                     )
                     .on_hover_text("Add all bins in this layout to the print queue")
+                    .on_disabled_hover_text(
+                        "Finish editing cells and place at least one bin first.",
+                    )
                     .clicked()
                 {
                     self.error = self
@@ -855,6 +896,25 @@ impl Desktop {
                 .id_salt(planner.bin_panel)
                 .show(ui, |ui| {
                     if !planner.bin_panel {
+                        if !planner.interior && plan.case.is_none() {
+                            let project = self.history.project();
+                            if project.plate_matches_drawer() && plan.check_plate_borders().is_ok() {
+                                ui.small("Size, alignment and borders are shared with the baseplate.");
+                            } else if !project.plate_matches_drawer() {
+                                let [w, d] = project.baseplate.size;
+                                ui.small(format!("Separate baseplate · {w} × {d} mm"));
+                                if ui.add_enabled(!pending, Button::new("Use baseplate size"))
+                                    .on_hover_text("Copy the size, alignment and borders to this drawer. Keep the bins.")
+                                    .clicked() {
+                                    self.error = self.history.layout_from_baseplate().err();
+                                    if self.error.is_none() {
+                                        planner.plate_resized();
+                                        plan = self.history.project().layout.clone();
+                                        ui.ctx().request_repaint();
+                                    }
+                                }
+                            }
+                        }
                         match planner.case_actions(ui, self.history.project(), &mut plan) {
                             Ok(clicked) => build = clicked,
                             Err(e) => self.error = Some(e),
@@ -996,6 +1056,8 @@ impl Desktop {
                 "Click the new back-left cell of the bin. Press Esc to cancel."
             } else if planner.resize.is_some() {
                 "Release to resize. Press Esc to cancel."
+            } else if planner.selected.and_then(|i|plan.tiles.get(i)).is_some_and(|t|!t.bin.rectangular()) {
+                "Choose Edit cells to change the shape. Drag an occupied cell in Layout to move the bin."
             } else if planner.hf_pairs && plan.case.is_some_and(Case::offers_half_depth) {
                 "Click an empty cell to place two half bins. Select either bin to edit it."
             } else if !plan.reserved_cells.is_empty() {
@@ -1109,7 +1171,7 @@ impl Desktop {
             self.error = if planner.interior {
                 self.history.set_interior(plan)
             } else {
-                self.history.set_layout(plan)
+                self.history.edit_drawer(plan)
             }
             .err();
             if self.error.is_some() {

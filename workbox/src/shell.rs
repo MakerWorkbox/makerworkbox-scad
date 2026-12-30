@@ -292,11 +292,10 @@ const HOME: App = App {
     description: "Browse models or open a project",
     ..LEGACY_APPS[3]
 };
-const PRIMARY: [Tab; 8] = [
+const PRIMARY: [Tab; 7] = [
     Tab::Scad,
     Tab::Gallery,
     Tab::Bins,
-    Tab::Baseplates,
     Tab::Cases,
     Tab::Sbc,
     Tab::Layout,
@@ -304,6 +303,7 @@ const PRIMARY: [Tab; 8] = [
 ];
 const PLANNER: App = App {
     name: "Planner",
+    description: "Arrange bins and size a drawer baseplate",
     ..LEGACY_APPS[2]
 };
 const PILOT: bool = cfg!(feature = "customizer");
@@ -320,7 +320,7 @@ pub fn app(tab: Tab) -> App {
     if PILOT {
         match tab {
             Tab::Document | Tab::Gallery => return SCAD_MODELS,
-            Tab::Layout => return PLANNER,
+            Tab::Layout | Tab::Baseplates => return PLANNER,
             _ => {}
         }
     }

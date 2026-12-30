@@ -497,7 +497,7 @@ impl Desktop {
                 }
                 self.files.recovery = recovery;
             }
-            Action::New => self.load_project(ctx, Project::default(), "Untitled".into()),
+            Action::New => self.load_project(ctx, Project::new_drawer_project(), "Untitled".into()),
             Action::Close => {
                 self.files.recovery.clear();
                 self.files.closing = true;
@@ -518,7 +518,9 @@ impl Desktop {
                 } else {
                     self.history.redo();
                 }
-                self.planner.clear_selection();
+                if self.planner.cell_history().is_none() {
+                    self.planner.clear_selection();
+                }
                 self.error = None;
                 self.restore_builder(ctx);
             }

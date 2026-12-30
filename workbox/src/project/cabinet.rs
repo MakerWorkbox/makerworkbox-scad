@@ -150,7 +150,7 @@ impl History {
                 p.interior = d.interior.clone();
             } else if action == Action::New {
                 p.layout = Layout::default();
-                p.baseplate = Baseplate::default();
+                p.baseplate = Baseplate::default().for_drawer(&p.layout);
                 p.rugged = None;
                 p.interior = None;
             }

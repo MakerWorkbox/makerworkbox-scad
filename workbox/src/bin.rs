@@ -712,8 +712,8 @@ mod tests {
             };
             assert!(m.is_closed() && m.volume() > 0.);
             let bounds = m.bounds().unwrap();
-            for k in 0..2 {
-                assert!((bounds.size()[k] - f64::from(span[k]) * 21. + 0.5).abs() < 0.001);
+            for (k, units) in span.into_iter().enumerate() {
+                assert!((bounds.size()[k] - f64::from(units) * 21. + 0.5).abs() < 0.001);
             }
             assert!((bounds.size()[2] - 31.74).abs() < 0.001);
             let pitch = if span == [4, 4] { 42. } else { 21. };

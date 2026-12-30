@@ -233,6 +233,10 @@ pub(super) fn capture(
     h.run_steps(2);
     h.get_by_label("Planner").click();
     h.run_steps(3);
+    // The earlier property search opened the plate. Planner remembers that view.
+    assert_eq!(h.state().tab, Tab::Baseplates);
+    h.get_by_role_and_label(egui::Role::Tab, "Bins").click();
+    h.run_steps(3);
     assert_eq!(h.state().tab, Tab::Layout);
     for _ in 0..100 {
         h.step();
@@ -484,6 +488,84 @@ pub(super) fn capture(
     frame(&gpu, &h.ctx, h.output())
         .save(root.join("planner-rearranged.png"))
         .unwrap();
+
+    let mut blank = project::Project::new_drawer_project();
+    blank
+        .layout
+        .tiles
+        .push(layout::Tile::new(1, 1, blank.layout.new_bin(2, 1)));
+    blank
+        .layout
+        .tiles
+        .push(layout::Tile::new(2, 2, blank.layout.new_bin(1, 1)));
+    h.state_mut().history.load(blank.clone());
+    h.state_mut().planner = layout_ui::Planner::default().with_split(true);
+    h.run_steps(6);
+    h.get_by_role_and_label(egui::Role::Tab, "Baseplate")
+        .click();
+    h.run_steps(6);
+    assert_eq!(h.state().tab, Tab::Baseplates);
+    assert_eq!(h.state().history.project(), &blank);
+    for _ in 0..120 {
+        h.step();
+        if h.state().plates.mesh.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(h.state().plates.mesh.is_some());
+    h.run_steps(3);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("planner-plate.png"))
+        .unwrap();
+    h.get_by_role_and_label(egui::Role::Tab, "Bins").click();
+    h.run_steps(6);
+    assert_eq!(h.state().tab, Tab::Layout);
+    assert_eq!(h.state().history.project(), &blank);
+    macro_rules! click_cell {
+        ($x:expr,$y:expr) => {{
+            let pos = at(h.state(), $x, $y);
+            h.hover_at(pos);
+            h.run_steps(2);
+            for pressed in [true, false] {
+                h.input_mut().events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                h.run_steps(2);
+            }
+        }};
+    }
+    click_cell!(1., 1.);
+    h.get_by_label("Edit cells").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Block cells").is_none());
+    click_cell!(1., 2.);
+    h.get_by_label("Apply footprint").click();
+    h.run_steps(5);
+    assert_eq!(
+        h.state().history.project().layout.tiles[0].bin.grid_shape,
+        [15, 15, 3, 3]
+    );
+    click_cell!(2., 2.);
+    click_cell!(1., 2.);
+    for _ in 0..120 {
+        h.step();
+        if h.state().planner.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(h.state().planner.ready());
+    h.run_steps(4);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("planner-shaped.png"))
+        .unwrap();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(4);
+    assert_eq!(h.state().history.project(), &blank);
 }
 
 // The default test pass lacks the Depth32Float attachment used by the CAD callbacks.

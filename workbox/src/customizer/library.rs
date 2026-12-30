@@ -212,12 +212,6 @@ fn builtins(tab: Tab, hf: bool) -> impl Iterator<Item = Model> {
         ),
         (Tab::Bins, true, "HF bins", "Harbor Freight 93928 / 93927"),
         (
-            Tab::Baseplates,
-            false,
-            "Baseplates",
-            "Drawer sizing and split plates",
-        ),
-        (
             Tab::Labels,
             false,
             "Labels",

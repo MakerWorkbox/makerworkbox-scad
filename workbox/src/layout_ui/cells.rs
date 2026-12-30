@@ -89,6 +89,38 @@ impl Cells {
             .collect()
     }
 
+    /// Cancel shared edges, including partial overlaps where HF pitches meet.
+    pub fn outline(rects: &[[f64; 4]]) -> Vec<[[f64; 2]; 2]> {
+        let mut lines = std::collections::BTreeMap::new();
+        for &[x, y, w, d] in rects {
+            for (vertical, fixed, lo, hi) in [
+                (true, x, y, y + d),
+                (true, x + w, y, y + d),
+                (false, y, x, x + w),
+                (false, y + d, x, x + w),
+            ] {
+                let key = (vertical, (fixed * 1000.).round() as i32);
+                let ends = lines.entry(key).or_insert_with(Vec::new);
+                ends.extend([lo, hi]);
+            }
+        }
+        let mut edges = Vec::new();
+        for ((vertical, fixed), mut ends) in lines {
+            let v = f64::from(fixed) / 1000.;
+            ends.sort_by(f64::total_cmp);
+            for &[a, b] in ends.as_chunks::<2>().0 {
+                if b - a > 0.001 {
+                    edges.push(if vertical {
+                        [[v, a], [v, b]]
+                    } else {
+                        [[a, v], [b, v]]
+                    });
+                }
+            }
+        }
+        edges
+    }
+
     pub fn has(&self, at: (Section, u8, u8)) -> bool {
         self.grid.contains(&[at.1, at.2]) || self.hf & gestures::bit(at) != 0
     }
@@ -239,6 +271,17 @@ impl Planner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perimeter_omits_shared_edges_even_across_a_partial_seam() {
+        let outline = Cells::outline(&[[0., 0., 42., 42.], [42., 0., 21., 21.]]);
+        let length: f64 = outline
+            .iter()
+            .map(|[[x, y], [u, v]]| (x - u).abs() + (y - v).abs())
+            .sum();
+        assert_eq!(length, 210.);
+        assert!(outline.contains(&[[42., 21.], [42., 42.]]));
+    }
 
     #[test]
     fn half_grid_extension_reanchors_and_respects_neighbour() {
