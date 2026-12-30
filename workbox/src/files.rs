@@ -221,10 +221,15 @@ impl Desktop {
                 ui.close();
             }
         });
+        let history = if self.tab == Tab::Layout {
+            self.planner.cell_history()
+        } else {
+            None
+        };
+        let (undo, redo) =
+            history.unwrap_or_else(|| (self.history.can_undo(), self.history.can_redo()));
         if ui
-            .add_enabled_ui(self.history.can_undo(), |ui| {
-                Icon::Undo2.tool(ui, "Undo (Ctrl+Z)")
-            })
+            .add_enabled_ui(undo, |ui| Icon::Undo2.tool(ui, "Undo (Ctrl+Z)"))
             .inner
             .clicked()
         {
@@ -232,7 +237,7 @@ impl Desktop {
         }
         if ui
             .add_enabled(
-                self.history.can_redo(),
+                redo,
                 egui::Button::image(Icon::Undo2.image(ui).uv(egui::Rect {
                     min: egui::pos2(1., 0.),
                     max: egui::pos2(0., 1.),
@@ -502,6 +507,12 @@ impl Desktop {
                 self.save_project(copy)?;
             }
             Action::Undo | Action::Redo => {
+                if self.tab == Tab::Layout
+                    && self.planner.undo_cells(matches!(action, Action::Redo))
+                {
+                    ctx.request_repaint();
+                    return Ok(());
+                }
                 if matches!(action, Action::Undo) {
                     self.history.undo();
                 } else {

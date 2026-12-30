@@ -102,7 +102,19 @@ impl Job {
             ) => a == b && p == q,
             (Self::Label { label: a, .. }, Self::Label { label: b, .. }) => a == b,
             (Self::GridClick { gridclick: a, .. }, Self::GridClick { gridclick: b, .. }) => a == b,
-            (Self::Bin { bin: a, .. }, Self::Bin { bin: b, .. }) => a == b,
+            (Self::Bin { bin: a, .. }, Self::Bin { bin: b, .. }) => {
+                if a == b {
+                    return true;
+                }
+                let (Some(h), Some(x), Some(y)) = (a.hf, a.shape, b.shape) else {
+                    return false;
+                };
+                // HF cell addresses are absolute but the printable outline is bin-local.
+                let mut moved = a.clone();
+                moved.shape = Some(y);
+                moved == *b
+                    && crate::hf::shape::source(h.case, x) == crate::hf::shape::source(h.case, y)
+            }
             (Self::Scad { scad: a, .. }, Self::Scad { scad: b, .. }) => a == b,
             _ => false,
         }
@@ -145,6 +157,17 @@ impl Job {
         }
     }
 }
+#[test]
+fn queue_merges_translated_custom_shapes_only() {
+    let mut jobs = vec![];
+    for mask in [1027, 1027 << 12, 2051] {
+        let bin = crate::hf::shape::tile(crate::hf::Case::Large, mask).bin;
+        Job::add(&mut jobs, Job::Bin { bin, copies: 1 });
+    }
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].copies(), 2);
+}
+
 pub fn validate(jobs: &[Job]) -> Result<(), String> {
     if jobs.len() > 576 || jobs.iter().map(|j| usize::from(j.copies())).sum::<usize>() > 576 {
         return Err("Use at most 576 copies per batch.".into());

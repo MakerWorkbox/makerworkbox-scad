@@ -15,6 +15,7 @@ use workbox_cad_ui::{
 #[cfg(test)]
 use crate::bin::Bin;
 mod cabinet;
+mod gestures;
 mod interior;
 mod labels;
 mod resize;
@@ -37,6 +38,8 @@ fn half_grid(ui: &mut Ui, plan: &mut Layout) -> bool {
 
 #[derive(Default)]
 pub struct Planner {
+    #[cfg(test)]
+    pub(crate) board_rect: Option<Rect>,
     reserving: bool,
     label_batch: Option<labels::Batch>,
     cabinet: cabinet::Panel,
@@ -44,7 +47,9 @@ pub struct Planner {
     confirm_replace: bool,
     selected: Option<usize>,
     reveal_editor: bool,
-    drag: Option<(Section, u8, u8, Option<usize>)>,
+    drag: Option<gestures::Gesture>,
+    gesture_revision: Option<u64>,
+    draft: gestures::Draft,
     mode: Mode,
     split: Split,
     moving: bool,
@@ -74,6 +79,7 @@ impl Planner {
         }
     }
     pub fn clear_selection(&mut self) {
+        self.draft = Default::default();
         self.reserving = false;
         self.label_batch = None;
         self.footprint = None;
@@ -351,6 +357,14 @@ impl Planner {
             ) {
                 p.tiles[i].bin.shape = Some(next);
             }
+            if self.footprint.is_none()
+                && ui
+                    .button(if self.moving { "Cancel move" } else { "Move" })
+                    .clicked()
+            {
+                self.moving = !self.moving;
+                crate::shell::show_canvas(ui, "drawer-settings");
+            }
             if ui.button("Remove").clicked() {
                 p.tiles.remove(i);
                 self.clear_selection();
@@ -483,6 +497,10 @@ impl Planner {
             .max(0.001);
         let (area, response) = ui.allocate_exact_size(space, Sense::click_and_drag());
         let board = Rect::from_center_size(area.center(), vec2(width as f32, depth as f32) * scale);
+        #[cfg(test)]
+        {
+            self.board_rect = Some(board);
+        }
         let point = |x: f64, y: f64| board.min + vec2(x as f32, y as f32) * scale;
         let pick = |pos: egui::Pos2| {
             let v = (pos - board.min) / scale;
@@ -493,97 +511,14 @@ impl Planner {
         };
         let tile_at =
             |p: &Layout, section, x, y| p.tiles.iter().position(|t| t.covers(section, x, y));
-        if self.footprint.is_none()
-            && !self.reserving
-            && !self.moving
-            && response.drag_started()
-            && let Some((section, x, y)) = ui.input(|i| i.pointer.press_origin()).and_then(pick)
-        {
-            let hit = tile_at(p, section, x, y);
-            if let Some([sx, sy]) = self.snap(p, section, x, y) {
-                if !hit.is_some_and(|i| p.tiles[i].bin.shape.is_some()) {
-                    self.drag = Some((section, sx, sy, hit));
-                }
-            } else {
-                self.placement_error = Some(p.edge_hint(x, y));
-            }
-        }
-        let cursor = response.interact_pointer_pos().and_then(pick);
-        if response.clicked()
-            && let Some((section, x, y)) = cursor
-        {
-            self.placement_error = self.choose(p, section, x, y).err();
-            ui.ctx().request_repaint();
-        }
-        let mut ghosts = Vec::new();
-        if response.drag_stopped()
-            && self.drag.is_some()
-            && let Some((section, x, y)) = cursor
-            && self.snap(p, section, x, y).is_none()
-        {
-            self.placement_error = Some(p.edge_hint(x, y));
-        }
-        if let Some((start, sx, sy, index)) = self.drag
-            && let Some((section, x, y)) = cursor
-            && let Some([x, y]) = self.snap(p, section, x, y)
-            && (start == section || index.is_some())
-        {
-            let mut trial = p.clone();
-            let (i, valid) = if let Some(i) = index {
-                let Some(t) = trial.tiles.get_mut(i) else {
-                    self.drag = None;
-                    return;
-                };
-                if start != section {
-                    t.section = section;
-                    t.set_start([x, y]);
-                } else {
-                    let origin = t.start();
-                    let moved = [0, 1].map(|axis| {
-                        let delta = i16::from([x, y][axis]) - i16::from([sx, sy][axis]);
-                        u8::try_from(i16::from(origin[axis]) + delta).unwrap_or(255)
-                    });
-                    t.set_start(moved);
-                }
-                (i, trial.validate())
-            } else {
-                let [dx, dy] = self.steps(p, section);
-                let tile = Self::draw_tile(
-                    p,
-                    section,
-                    [x.min(sx), y.min(sy)],
-                    [sx.abs_diff(x) + dx, sy.abs_diff(y) + dy],
-                );
-                match self.place(&mut trial, tile.clone()) {
-                    Ok(i) => (i, Ok(())),
-                    Err(e) => {
-                        trial.tiles.push(tile);
-                        (trial.tiles.len() - 1, Err(e))
-                    }
-                }
+        let bounds = |t: &Tile| {
+            let Some(r) = regions.iter().find(|r| r.section == t.section) else {
+                return Rect::NOTHING;
             };
-            if response.drag_stopped() {
-                self.placement_error = valid.err();
-                if self.placement_error.is_none() {
-                    *p = trial;
-                    self.selected = Some(i);
-                }
-            } else {
-                let end = if index.is_some() {
-                    i + 1
-                } else {
-                    trial.tiles.len()
-                };
-                ghosts.extend(
-                    trial.tiles[i..end]
-                        .iter()
-                        .map(|t| (t.clone(), valid.is_ok())),
-                );
-            }
-        }
-        if !ui.input(|i| i.pointer.primary_down()) {
-            self.drag = None;
-        }
+            let [x, y, w, d] = r.rect(t);
+            Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(2.)
+        };
+        let ghosts = self.gestures(ui, &response, p, scale, &pick, &bounds);
         let paint = ui.painter_at(board);
         let stroke = ui.visuals().window_stroke;
         if p.case.is_none() {
@@ -663,13 +598,6 @@ impl Planner {
                 ui.visuals().weak_text_color(),
             );
         }
-        let bounds = |t: &Tile| {
-            let Some(r) = regions.iter().find(|r| r.section == t.section) else {
-                return Rect::NOTHING;
-            };
-            let [x, y, w, d] = r.rect(t);
-            Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(2.)
-        };
         let hovered =
             if self.footprint.is_none() && self.drag.is_none() && ui.rect_contains_pointer(board) {
                 ui.input(|i| i.pointer.hover_pos())
@@ -692,6 +620,9 @@ impl Planner {
                 Color32::from_rgb(r, g, b)
             };
             if let (Some(mask), Some(h)) = (t.bin.shape, t.bin.hf) {
+                if self.footprint.is_some() && self.bin_panel && selected {
+                    continue;
+                }
                 for c in crate::hf::shape::cells(h.case, mask) {
                     let [x, y, w, d] = c.rect;
                     paint.rect(
@@ -705,7 +636,11 @@ impl Planner {
                 continue;
             }
             top_view::draw(ui, &paint, t, r, color, selected);
-            if !self.moving && hovered == Some(i) {
+            if !self.moving
+                && !self.reserving
+                && hovered == Some(i)
+                && (!selected || r.width() >= 80. && r.height() >= 44.)
+            {
                 match top_view::actions(ui, r, i) {
                     Some(top_view::Action::Customize) => {
                         self.selected = Some(i);
@@ -737,12 +672,28 @@ impl Planner {
                 }
             });
         }
+        if self.drag.is_none() {
+            self.grips_2d(ui, p, &bounds);
+        }
         for (t, valid) in ghosts {
             let color = if valid {
                 accent(ui)
             } else {
                 ui.visuals().error_fg_color
             };
+            if let (Some(case), Some(mask)) = (p.case, t.bin.shape) {
+                for c in crate::hf::shape::cells(case, mask) {
+                    let [x, y, w, d] = c.rect;
+                    paint.rect(
+                        Rect::from_min_max(point(x, y), point(x + w, y + d)).shrink(1.),
+                        3,
+                        color.gamma_multiply(0.4),
+                        Stroke::new(2., color),
+                        StrokeKind::Inside,
+                    );
+                }
+                continue;
+            }
             paint.rect(
                 bounds(&t),
                 6,
@@ -850,6 +801,16 @@ impl Desktop {
         let mut plan = self.planner.plan(self.history.project()).clone();
         let current = self.history.bin();
         let planner = &mut self.planner;
+        let rev = self.history.revision();
+        if planner
+            .gesture_revision
+            .replace(rev)
+            .is_some_and(|r| r != rev)
+        {
+            planner.drag = None;
+            planner.track_cells(&plan);
+        }
+        let editing = planner.footprint.is_some();
         let canvas = crate::shell::sidebar(ui, "drawer-settings", |ui| {
             let pending = planner.pending_size(&plan);
             let switched = ui
@@ -966,8 +927,16 @@ impl Desktop {
                     }
                 });
         });
-        if planner.moving && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !editing && planner.footprint.is_some() {
+            planner.start_cells(ui);
+        }
+        if !ui.ctx().egui_wants_keyboard_input()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             planner.moving = false;
+            planner.footprint = None;
+            planner.drag = None;
             planner.placement_error = None;
         }
         canvas.show(ui, |ui| {
@@ -987,6 +956,9 @@ impl Desktop {
                 } else if plan.case.is_some_and(Case::offers_half_depth) {
                     ui.checkbox(&mut planner.hf_pairs, "Half bins")
                         .on_hover_text("Click an empty cell to place two half bins. Move and resize in half-depth steps.");
+                }
+                if plan.case.is_some() && !plan.legacy_hf() {
+                    planner.cell_toolbar(ui,&mut plan);
                 }
                 if ui.available_width() >= 310. {
                     if plan.legacy_hf() {
@@ -1018,7 +990,9 @@ impl Desktop {
             if planner.mode != Mode::Layout || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 planner.reserving = false;
             }
-            ui.small(if planner.reserving {
+            ui.small(if planner.footprint.is_some() {
+                "Drag from an empty cell to add cells or from a selected cell to erase. Esc cancels."
+            } else if planner.reserving {
                 "Select empty cells to block or unblock them. Press Esc when done."
             } else if planner.moving {
                 "Click the new back-left cell of the bin. Press Esc to cancel."
@@ -1029,7 +1003,7 @@ impl Desktop {
             } else if !plan.reserved_cells.is_empty() {
                 "Crossed cells are blocked. Use Block cells in Layout to change them."
             } else if planner.mode == Mode::Layout {
-                "Drag across empty cells to draw a bin. Drag a bin to move it."
+                "Drag empty cells to draw. Drag a bin to move or swap. Select it and drag a dot to resize."
             } else if planner.selected.is_some() {
                 "Drag a round handle to resize. Drag the background to orbit."
             } else {
@@ -1050,6 +1024,10 @@ impl Desktop {
                 planner.refresh(&ui, frame, project, rev);
                 if let Some(e) = &planner.failure {
                     ui.colored_label(ui.visuals().error_fg_color, e);
+                    if planner.displayed.is_some() {
+                        ui.small("Previous preview");
+                        self.editor.previous_view(&mut ui, &mut planner.view);
+                    }
                 } else if planner.displayed.is_some() {
                     let current_geometry =
                         planner.displayed == Some(rev) && planner.plan(project) == &plan;
@@ -1115,6 +1093,7 @@ impl Desktop {
                 }
             }
         });
+        planner.track_cells(&plan);
         if let Some(batch) = &mut planner.label_batch
             && batch.show(ui.ctx(), &mut plan)
         {

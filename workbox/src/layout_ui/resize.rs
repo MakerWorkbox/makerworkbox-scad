@@ -11,7 +11,7 @@ pub(super) struct Drag {
     start: egui::Pos2,
 }
 
-fn resized(t: &Tile, region: Region, edge: usize, steps: i32, step: u8) -> Tile {
+pub(super) fn resized(t: &Tile, region: Region, edge: usize, steps: i32, step: u8) -> Tile {
     let mut next = t.clone();
     let mut span = t.span();
     let mut origin = t.start();

@@ -250,7 +250,7 @@ pub(super) enum Action {
 }
 
 pub(super) fn actions(ui: &Ui, r: Rect, i: usize) -> Option<Action> {
-    let side = ((r.width() - 2.) / 2.)
+    let side = ((r.width() - 26.) / 4.)
         .min(r.height() * 0.4)
         .clamp(8., if r.width() < 60. { 16. } else { 24. });
     let mut clicked = None;

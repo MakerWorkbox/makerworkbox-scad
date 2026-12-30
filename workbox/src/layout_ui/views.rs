@@ -233,21 +233,23 @@ impl Planner {
                 return;
             }
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            if !self.moving
-                && let Some(t) = plan.tiles.iter().find(|t| t.covers(r.section, x, y))
-            {
+            if self.moving {
+                let mut trial = plan.clone();
+                if let Some(i) = self.selected.filter(|i| *i < plan.tiles.len())
+                    && let Some([a, b]) = self.move_snap(plan, Some(i), (r.section, x, y))
+                    && self.move_to(&mut trial, i, (r.section, a, b)).is_ok()
+                {
+                    tile(r, &trial.tiles[i], Color32::WHITE);
+                } else {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                }
+            } else if let Some(t) = plan.tiles.iter().find(|t| t.covers(r.section, x, y)) {
                 tile(r, t, Color32::WHITE);
             } else {
                 let Some([x, y]) = self.snap(plan, r.section, x, y) else {
                     return;
                 };
-                let [w, d] = self
-                    .selected
-                    .filter(|_| self.moving)
-                    .and_then(|i| plan.tiles.get(i))
-                    .map_or(self.steps(plan, r.section), |t| {
-                        r.section.orient(t.bin.half_units())
-                    });
+                let [w, d] = self.steps(plan, r.section);
                 let [a, b] = r.pitch.map(|n| n / 2.);
                 draw(
                     [
@@ -356,18 +358,14 @@ impl Planner {
             return Ok(());
         }
         if self.moving {
-            let mut trial = p.clone();
-            let t = self
+            let i = self
                 .selected
-                .and_then(|i| trial.tiles.get_mut(i))
+                .filter(|i| *i < p.tiles.len())
                 .ok_or("Select a bin to move.")?;
-            t.section = section;
-            let start = self
-                .snap(p, section, x, y)
+            let [x, y] = self
+                .move_snap(p, Some(i), (section, x, y))
                 .ok_or_else(|| p.edge_hint(x, y))?;
-            t.set_start(start);
-            trial.validate()?;
-            *p = trial;
+            self.move_to(p, i, (section, x, y))?;
             self.moving = false;
         } else if let Some(i) = p.tiles.iter().position(|t| t.covers(section, x, y)) {
             self.selected = Some(i);
