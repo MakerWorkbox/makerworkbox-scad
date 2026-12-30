@@ -176,6 +176,35 @@ impl Planner {
         } else {
             0.
         };
+        if !plan.reserved_cells.is_empty() {
+            let r = plan.regions()[0];
+            let ink = ui.visuals().warn_fg_color;
+            for &[col, row] in &plan.reserved_cells {
+                let position = |x, y| {
+                    self.view.project_point([
+                        r.origin[0] + (f64::from(col) + x) * r.pitch[0] - w / 2.,
+                        d / 2. - r.origin[1] - (f64::from(row) + y) * r.pitch[1],
+                        z,
+                    ])
+                };
+                if let [Some(a), Some(b), Some(c), Some(d)] = [
+                    position(0.03, 0.03),
+                    position(0.97, 0.03),
+                    position(0.97, 0.97),
+                    position(0.03, 0.97),
+                ] {
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![a, b, c, d],
+                        ink.gamma_multiply(0.14),
+                        Stroke::new(1., ink),
+                    ));
+                    ui.painter()
+                        .line_segment([a.lerp(c, 0.3), a.lerp(c, 0.7)], (2., ink));
+                    ui.painter()
+                        .line_segment([b.lerp(d, 0.3), b.lerp(d, 0.7)], (2., ink));
+                }
+            }
+        }
         let draw = |[x, y, a, b]: [f64; 4], height: f64, c: Color32| {
             let points = [[x, y], [x + a, y], [x + a, y + b], [x, y + b]]
                 .into_iter()
@@ -228,6 +257,10 @@ impl Planner {
         if let Some(hit) = self.view.hovered_surface()
             && let Some((r, x, y)) = Self::cell(plan, hit.point)
         {
+            if x > 0 && y > 0 && plan.reserved_cells.contains(&[(x - 1) / 2, (y - 1) / 2]) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                return;
+            }
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             if !self.moving
                 && let Some(t) = plan.tiles.iter().find(|t| t.covers(r.section, x, y))
@@ -302,6 +335,21 @@ impl Planner {
         x: u8,
         y: u8,
     ) -> Result<(), String> {
+        if self.reserving && p.case.is_none() && !self.interior {
+            let [cols, rows] = p.grid();
+            if x == 0 || y == 0 || x > 2 * cols || y > 2 * rows {
+                return Err("Select a whole cell inside the grid.".into());
+            }
+            let cell = [(x - 1) / 2, (y - 1) / 2];
+            if !p.reserved_cells.remove(&cell) {
+                p.reserved_cells.insert(cell);
+                if let Err(e) = p.validate() {
+                    p.reserved_cells.remove(&cell);
+                    return Err(e);
+                }
+            }
+            return Ok(());
+        }
         if let Some(mask) = &mut self.footprint
             && p.case.is_some()
         {
@@ -457,4 +505,57 @@ mod tests {
             Request::Case(_, crate::cases::Part::Open, 120, true, Some(_))
         ));
     }
+}
+
+#[test]
+fn a_reserved_cell_blocks_half_bins_and_survives_switching_drawers() {
+    use crate::project::{self, cabinet::Action};
+    let mut p = Layout {
+        width: 105.,
+        depth: 84.,
+        half_edges: [false, false, false, true],
+        ..Default::default()
+    };
+    let mut planner = Planner {
+        reserving: true,
+        ..Default::default()
+    };
+    assert!(planner.choose(&mut p, Section::Main, 0, 1).is_err());
+    planner.choose(&mut p, Section::Main, 2, 2).unwrap();
+    assert_eq!(p.capacity(), 4.);
+    let mut t = Tile::new(0, 0, p.new_bin(1, 1));
+    t.bin.half = [true, true];
+    t.set_start([2, 2]);
+    let mut trial = p.clone();
+    trial.tiles.push(t);
+    assert!(trial.validate().is_err());
+    p.add(Tile::new(0, 0, p.new_bin(1, 1))).unwrap();
+    assert_eq!(p.tiles[0].start(), [3, 1]);
+    assert!(planner.choose(&mut p, Section::Main, 3, 1).is_err());
+    assert!(p.proposals().is_empty());
+    assert!(p.check_plate_borders().is_err());
+    p.tiles[0].bin.finish.label = crate::bin::Label::Snap;
+    p.tiles[0].attach(crate::labels::Label::sample(), None);
+    let mut h = project::History::default();
+    h.set_layout(p.clone()).unwrap();
+    h.drawer(Action::New, "Top drawer").unwrap();
+    let doc = customizer_runtime::Document::from_files(
+        "part.scad",
+        [("part.scad".into(), b"cube(2);".to_vec())].into(),
+    )
+    .unwrap();
+    h.put_model(project::models::Model::new(&doc, &Default::default(), None).unwrap())
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("drawers.mwb");
+    project::save(&path, h.project()).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["version"], 26);
+    h.load(project::open(&path).unwrap());
+    h.drawer(Action::Switch, "Drawer 1").unwrap();
+    assert_eq!(h.project().layout, p);
+    planner.choose(&mut p, Section::Main, 1, 1).unwrap();
+    h.set_layout(p).unwrap();
+    h.undo();
+    assert!(h.project().layout.reserved_cells.contains(&[0, 0]));
 }

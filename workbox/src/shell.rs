@@ -22,6 +22,12 @@ impl Canvas {
     }
 }
 
+pub fn show_canvas(ui: &Ui, id: &'static str) {
+    let key = egui::Id::unique("compact-workspace").with(id);
+    ui.data_mut(|d| d.insert_temp(key, 1usize));
+    ui.ctx().request_repaint();
+}
+
 pub fn sidebar(ui: &mut Ui, id: &'static str, body: impl FnOnce(&mut Ui)) -> Canvas {
     let width = ui.available_width();
     let key = egui::Id::unique("compact-workspace").with(id);

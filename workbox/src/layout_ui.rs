@@ -23,6 +23,7 @@ mod views;
 use views::{Mode, Split};
 #[derive(Default)]
 pub struct Planner {
+    reserving: bool,
     label_batch: Option<labels::Batch>,
     cabinet: cabinet::Panel,
     interior: bool,
@@ -59,6 +60,7 @@ impl Planner {
         }
     }
     pub fn clear_selection(&mut self) {
+        self.reserving = false;
         self.label_batch = None;
         self.footprint = None;
         self.cabinet = Default::default();
@@ -103,8 +105,8 @@ impl Planner {
                 .response
                 .labelled_by(id);
             if system != p.case {
-                if !p.tiles.is_empty() {
-                    return Err("Clear the layout before changing systems.".into());
+                if !p.tiles.is_empty() || !p.reserved_cells.is_empty() {
+                    return Err("Clear the bins and blocked cells before changing systems.".into());
                 }
                 *p = system.map_or_else(Layout::default, Layout::for_case);
                 self.clear_selection();
@@ -181,7 +183,38 @@ impl Planner {
                 usable_w - f64::from(cols) * 42.,
                 usable_d - f64::from(rows) * 42.
             ));
-            if !p.tiles.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(if self.reserving {
+                        "Done blocking cells"
+                    } else {
+                        "Block cells"
+                    })
+                    .on_hover_text("Keep drawer hardware and other obstructions clear of bins")
+                    .clicked()
+                {
+                    self.reserving = !self.reserving;
+                    self.moving = false;
+                    self.drag = None;
+                    self.selected = None;
+                    self.placement_error = None;
+                    if self.reserving {
+                        self.mode = Mode::Layout;
+                        crate::shell::show_canvas(ui, "drawer-settings");
+                    }
+                }
+                if !p.reserved_cells.is_empty() && ui.button("Clear blocked cells").clicked() {
+                    p.reserved_cells.clear();
+                    self.reserving = false;
+                }
+            });
+            if !p.reserved_cells.is_empty() {
+                ui.small(format!(
+                    "{} blocked. Clear blocked cells to fit the grid to bins or use a baseplate or case.",
+                    p.reserved_cells.len()
+                ));
+            }
+            if !p.tiles.is_empty() && p.reserved_cells.is_empty() {
                 let mut picked = None;
                 ui.menu_button("Fit grid to bins", |ui| {
                     if (*w, *d, *h) != (p.width, p.depth, p.height) {
@@ -426,6 +459,7 @@ impl Planner {
         let tile_at =
             |p: &Layout, section, x, y| p.tiles.iter().position(|t| t.covers(section, x, y));
         if self.footprint.is_none()
+            && !self.reserving
             && !self.moving
             && response.drag_started()
             && let Some((section, x, y)) = ui.input(|i| i.pointer.press_origin()).and_then(pick)
@@ -542,6 +576,21 @@ impl Planner {
                 for x in 0..r.cells[0] {
                     let cell = region_rect(r, x, y);
                     let [dx, dy] = self.steps(p, r.section);
+                    if p.reserved_cells.contains(&[x, y]) {
+                        let ink = ui.visuals().warn_fg_color;
+                        let rect = cell.shrink(1.);
+                        paint.rect(
+                            rect,
+                            3,
+                            ink.gamma_multiply(0.12),
+                            Stroke::new(1., ink),
+                            StrokeKind::Inside,
+                        );
+                        let inner = rect.shrink((rect.width() * 0.28).max(1.));
+                        paint.line_segment([inner.left_top(), inner.right_bottom()], (1.5, ink));
+                        paint.line_segment([inner.left_bottom(), inner.right_top()], (1.5, ink));
+                        continue;
+                    }
                     if dy == 1 {
                         paint.line_segment([cell.left_center(), cell.right_center()], stroke);
                     }
@@ -793,6 +842,7 @@ impl Desktop {
                 usize::from(planner.bin_panel),
             ) == 1;
             if previous_panel != planner.bin_panel {
+                planner.reserving = false;
                 planner.footprint = None;
             }
             egui::ScrollArea::vertical()
@@ -807,7 +857,7 @@ impl Desktop {
                         if let Err(e) = planner.setup(ui, &mut plan, self.history.project()) {
                             self.error = Some(e);
                         }
-                        if selected != planner.selected {
+                        if selected != planner.selected && planner.selected.is_some() {
                             planner.reveal_editor = true;
                             ui.ctx().request_repaint();
                         }
@@ -912,10 +962,17 @@ impl Desktop {
             if let Some(e) = &planner.placement_error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
-            ui.small(if planner.moving {
+            if planner.mode != Mode::Layout || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                planner.reserving = false;
+            }
+            ui.small(if planner.reserving {
+                "Select empty cells to block or unblock them. Press Esc when done."
+            } else if planner.moving {
                 "Click the new back-left cell of the bin. Press Esc to cancel."
             } else if planner.resize.is_some() {
                 "Release to resize. Press Esc to cancel."
+            } else if !plan.reserved_cells.is_empty() {
+                "Crossed cells are blocked. Use Block cells in Layout to change them."
             } else if planner.mode == Mode::Layout {
                 "Drag across empty cells to draw a bin. Drag a bin to move it."
             } else if planner.selected.is_some() {

@@ -135,6 +135,9 @@ impl Tile {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
+    /// Whole Gridfinity cells reserved for hardware, measured from the back left.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub reserved_cells: std::collections::BTreeSet<[u8; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case: Option<Case>,
     /// Include a 21 mm strip on each selected side (north, east, south, west).
@@ -164,6 +167,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             case: None,
+            reserved_cells: Default::default(),
             half_edges: [false; 4],
             alignment: default_alignment(),
             width: 420.,
@@ -247,6 +251,9 @@ impl Layout {
         Ok(fixed)
     }
     pub fn check_plate_borders(&self) -> Result<(), String> {
+        if !self.reserved_cells.is_empty() {
+            return Err("A rectangular baseplate covers blocked cells. Clear them before syncing the baseplate.".into());
+        }
         let hi = self.grid().map(|n| 1 + 2 * n);
         if self.case.is_none() && self.tiles.iter().any(|t| !Self::inside(t, [[1; 2], hi])) {
             return Err(
@@ -275,7 +282,26 @@ impl Layout {
                 let [lo, hi] = r.bounds();
                 f64::from(hi[0] - lo[0]) * f64::from(hi[1] - lo[1]) / 4.
             })
-            .sum()
+            .sum::<f64>()
+            - self.reserved_cells.len() as f64
+    }
+
+    fn overlaps_reserved(&self, tile: &Tile) -> bool {
+        if self.reserved_cells.is_empty() {
+            return false;
+        }
+        let [x, y] = tile.start();
+        let [w, d] = tile.span();
+        let [cols, rows] = self.grid();
+        (x..x.saturating_add(w)).any(|a| {
+            (y..y.saturating_add(d)).any(|b| {
+                a > 0
+                    && b > 0
+                    && a <= cols * 2
+                    && b <= rows * 2
+                    && self.reserved_cells.contains(&[(a - 1) / 2, (b - 1) / 2])
+            })
+        })
     }
     pub fn blocked(&self, except: Option<usize>) -> u64 {
         let Some(case) = self.case else {
@@ -369,6 +395,18 @@ impl Layout {
         if !self.grid().iter().all(|n| (1..=24).contains(n)) || !(3..=20).contains(&self.height) {
             return Err("Use 1–24 cells per side and 3–20 U height.".into());
         }
+        let [columns, rows] = self.grid();
+        if let Some(&[x, y]) = self
+            .reserved_cells
+            .iter()
+            .find(|&&[x, y]| self.case.is_some() || x >= columns || y >= rows)
+        {
+            return Err(format!(
+                "Blocked cell ({}, {}) is outside the drawer grid. Unblock it before resizing.",
+                u16::from(x) + 1,
+                u16::from(y) + 1
+            ));
+        }
         self.validate_labels()?;
         if self.tiles.len() > 576 {
             return Err("Use at most 576 bins per layout.".into());
@@ -411,6 +449,9 @@ impl Layout {
                 .ok_or("Choose a section available in this layout.")?;
             if !Self::inside(t, region.bounds()) {
                 return Err("A bin extends past the edge of its section.".into());
+            }
+            if self.overlaps_reserved(t) {
+                return Err("Move the bin off the blocked cells.".into());
             }
             if let Some(h) = t.bin.hf {
                 let standard = h.case.preset();
@@ -479,6 +520,7 @@ impl Layout {
                     let [x, y] = if inner == 0 { [b, a] } else { [a, b] };
                     tile.set_start([x, y]);
                     if Self::inside(&tile, [lo, hi])
+                        && !self.overlaps_reserved(&tile)
                         && !self.tiles.iter().any(|t| {
                             if t.bin.shape.is_some() {
                                 return (x..x + w)
@@ -504,7 +546,7 @@ impl Layout {
     /// Preserve orientation and the original tile order, matching planner/arrange.js.
     pub fn proposals(&self) -> Vec<(&'static str, Self)> {
         let mut options = Vec::new();
-        if self.case.is_some() {
+        if self.case.is_some() || !self.reserved_cells.is_empty() {
             return options;
         }
         let [extra_x, extra_y] = self.reserved();

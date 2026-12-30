@@ -309,3 +309,37 @@ fn clearing_case_label_suppresses_automatic_name_on_reopen() {
             .any(|j| matches!(j, crate::queue::Job::Label { .. }))
     );
 }
+
+#[test]
+fn hf_project_reopens_with_resized_bin_label_and_printable_3mf() {
+    use crate::{project, queue};
+    let mut p = Project {
+        layout: Layout::for_case(Case::Medium),
+        ..Default::default()
+    };
+    let mut bin = Case::Medium.bin();
+    bin.width = 2;
+    p.layout.add(Tile::new(0, 0, bin)).unwrap();
+    let mut labels = Batch::new(&p.layout, &p, None, false);
+    labels.rows[0].enabled = true;
+    labels.rows[0].label.set_caption("M3");
+    p.layout = labels.apply(&p.layout).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("organizer.mwb");
+    project::save(&path, &p).unwrap();
+    let mut reopened = project::open(&path).unwrap();
+    assert_eq!(reopened, p);
+    reopened.jobs = reopened.layout.jobs(&[]).unwrap();
+    assert_eq!(reopened.jobs.iter().map(queue::Job::copies).sum::<u16>(), 2);
+    let batch = queue::Batch::build(
+        &mut scad_engine::Engine::default(),
+        reopened.jobs.clone(),
+        queue::Bed::new(None),
+        &|| false,
+    )
+    .unwrap();
+    let export = dir.path().join("parts.3mf");
+    batch.export(&reopened, &export, None).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(export).unwrap()).unwrap();
+    assert!(archive.by_name("3D/3dmodel.model").unwrap().size() > 0);
+}

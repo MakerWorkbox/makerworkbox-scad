@@ -10,6 +10,7 @@ pub(crate) fn validate(plan: &Layout) -> Result<(), String> {
     plan.validate()?;
     let [w, d] = plan.grid();
     if plan.case.is_some()
+        || !plan.reserved_cells.is_empty()
         || plan.half_edges.contains(&true)
         || w > 12
         || d > 12
@@ -40,6 +41,9 @@ impl Design {
         plan.validate()?;
         if plan.case.is_some() {
             return Err("Select a Gridfinity layout first.".into());
+        }
+        if !plan.reserved_cells.is_empty() {
+            return Err("Clear blocked cells before making a rectangular case.".into());
         }
         if plan.half_edges.contains(&true) {
             return Err("Turn off half cells before building a whole-cell case.".into());

@@ -155,6 +155,10 @@ pub(super) fn capture(
         .id
         .clone();
     h.get_by_label("Add to queue").click();
+    h.run_steps(2);
+    h.get_by_label("Planner").click();
+    h.run_steps(3);
+    assert_eq!(h.state().tab, Tab::Layout);
     for _ in 0..100 {
         h.step();
         if !h.state().history.project().jobs.is_empty() {
@@ -166,6 +170,8 @@ pub(super) fn capture(
         panic!()
     };
     assert_eq!(scad.model.as_ref().unwrap().id, id);
+    assert_eq!(h.state().tab, Tab::Layout);
+    h.get_by_label("Builder").click();
     h.run_steps(5);
     frame(&gpu, &h.ctx, h.output())
         .save(root.join("builder-part.png"))
@@ -256,6 +262,38 @@ pub(super) fn capture(
     h.run_steps(6);
     frame(&gpu, &h.ctx, h.output())
         .save(root.join("libraries.png"))
+        .unwrap();
+
+    shell::navigate(&h.ctx, Tab::Layout);
+    h.set_size(egui::vec2(560., 900.));
+    h.run_steps(6);
+    h.get_by_label("Edit layout").click();
+    h.run_steps(4);
+    h.get_by_label("Block cells").click();
+    h.run_steps(5);
+    h.get_by_label("Select empty cells to block or unblock them. Press Esc when done.");
+    let mut plan = h.state().history.project().layout.clone();
+    plan.reserved_cells.extend([[0, 0], [1, 0], [1, 1]]);
+    h.state_mut().history.set_layout(plan).unwrap();
+    h.run_steps(4);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("blocked-narrow.png"))
+        .unwrap();
+    h.set_size(egui::vec2(1280., 900.));
+    h.run_steps(5);
+    h.get_by_label("Split").click();
+    h.run_steps(4);
+    for _ in 0..80 {
+        if h.state().planner.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert!(h.state().planner.ready());
+    h.run_steps(4);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("blocked-split.png"))
         .unwrap();
 }
 

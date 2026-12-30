@@ -172,6 +172,9 @@ fn bin_version(
     layout: Option<&Layout>,
     interior: Option<&Layout>,
 ) -> u32 {
+    if layout.is_some_and(|p| !p.reserved_cells.is_empty()) {
+        return 26;
+    }
     if layout.into_iter().chain(interior).any(Layout::has_labels) {
         return 24;
     }
@@ -267,16 +270,20 @@ pub fn open(path: &Path) -> Result<Project, String> {
         project.interior.as_ref(),
     );
     project.cabinet.validate()?;
-    let required_bin_version = if project.models.is_empty()
-        && !project
+    let model_version = if !project.models.is_empty()
+        || project
             .jobs
             .iter()
             .any(|j| matches!(j, Job::Scad {scad, ..} if scad.model.is_some()))
     {
-        project.cabinet.version(required_bin_version)
-    } else {
         25
+    } else {
+        0
     };
+    let required_bin_version = project
+        .cabinet
+        .version(required_bin_version)
+        .max(model_version);
     let advanced = required_bin_version != 0;
     if advanced
         || linked
@@ -441,16 +448,20 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, String> {
         project.interior.as_ref(),
     );
     project.cabinet.validate()?;
-    let required_bin_version = if project.models.is_empty()
-        && !project
+    let model_version = if !project.models.is_empty()
+        || project
             .jobs
             .iter()
             .any(|j| matches!(j, Job::Scad {scad, ..} if scad.model.is_some()))
     {
-        project.cabinet.version(required_bin_version)
-    } else {
         25
+    } else {
+        0
     };
+    let required_bin_version = project
+        .cabinet
+        .version(required_bin_version)
+        .max(model_version);
     let advanced = required_bin_version != 0;
     let has_plate = project.baseplate != Baseplate::default();
     let has_layout = project.layout != Layout::default();
