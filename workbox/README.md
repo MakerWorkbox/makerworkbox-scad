@@ -36,7 +36,7 @@ Select the printer on the toolbar. The default is **Bambu Lab H3C**. Choose a mo
 
 In **Planner**, use **Manage** to create, duplicate, rename or delete a drawer. Select a drawer in **Cabinet** to switch layouts. Each drawer keeps its bins, baseplate, case and case interior. **Save project** saves the whole cabinet. The printer, label library, bin designer and queue are shared.
 
-Use **Planner > Manage** to import or export the active layout as CSV. Start with [bins.csv](examples/bins.csv). Enter width and depth in cells. For an HF half bin, use `width=1` and `depth=0.5` to split the long edge. Gridfinity supports half cells on both axes. Use `height_u` for Gridfinity or `height_mm` for HF. Leave `x`, `y` and `section` blank for automatic placement. For fixed positions, use one bin per row, starting at (1, 1) in each section (Main, Left or Right). Import replaces the active layout’s bins after confirmation. Undo restores them.
+Use **Planner > Manage** to import or export the active layout as CSV. Start with [bins.csv](examples/bins.csv). Enter width and depth in cells. For an HF half bin, use `width=1` and `depth=0.5` to split the long edge. Gridfinity supports half cells on both axes. Use `height_u` for Gridfinity or `height_mm` for HF. Leave `x`, `y` and `section` blank for automatic placement. Gridfinity rows without positions follow the drawer’s **Half grid** settings. For example, 1.5-cell-wide bins start two cells apart until you enable **X**. For fixed positions, use one bin per row, starting at (1, 1) in each section (Main, Left or Right). Import replaces the active layout’s bins after confirmation. Undo restores them.
 
 Use **Labels > Library** to append or export labels as CSV. Start with [labels.csv](examples/labels.csv). Use `multicolor` for a flush inlay, `raised` or `recessed`. Choose **Multicolor** in the bin editor to preview the inlay. Use **Add to queue** and export 3MF to keep the marking color.
 
@@ -44,7 +44,7 @@ Save spreadsheets as UTF-8 CSV with commas. Keep the exported `settings` column 
 
 For either HF medium organizer, select **Planner > Layout > Add two half bins**. This fills one empty cell with two independent bins. To choose a cell, turn on **Half bins** and click the cell. The split follows the long edge, including in rotated corners. Click the empty half of a partly filled cell to add a single bin. Drag across multiple steps to draw a larger bin.
 
-Select a whole 1 × 1 bin and choose **Split into two half bins** to keep its name and labels on the first half. **Add current pair** copies the current half bin and its artwork to both halves. Undo removes the pair together. HF large uses whole cells.
+Select a whole 1 × 1 bin and choose **Split into two half bins** to keep its name and labels on the first half. For a standard snap label holder, set **Case fit and walls > Walls and dividers (mm)** to 0.85 mm or less before splitting. **Add current pair** copies the current half bin and its artwork to both halves. Undo removes the pair together. HF large uses whole cells.
 
 To make one open HF bin across sections, choose **Planner > Layout > Draw custom bin**. Click adjoining cells in the picker or on the layout. Click a cell again to remove it. For example, select all four cells in a front corner and the three directly behind them. Choose **Create bin**. To change the footprint, select the bin and choose **Edit footprint**. Custom bins use whole cells, standard walls and one compartment.
 
@@ -82,7 +82,7 @@ Clear **Customize each label** to use the shared design again. Your individual d
 5. Set the width, length, rotation and clearance for each pocket. Positive X moves right and positive Y moves toward the back. Overlap pockets at different depths to make a stepped recess.
 6. Select **Save tool…** for one pocket or **Save all…** for the set. In another solid bin, select **Load tools…** to append a saved profile. Check the preview before exporting. Invalid edits stay pending and do not change the printable model.
 
-In **Planner**, use **Half grid** above the layout. Select **X** for 21 mm width steps, **Y** for 21 mm depth steps or both for a 21 × 21 mm grid. An unselected axis uses 42 mm steps. Draw, move or resize bins on this grid. Switching the spacing leaves existing bins in place. Each drawer remembers its settings.
+In **Planner**, use **Half grid** above the layout. Select **X** for 21 mm width steps, **Y** for 21 mm depth steps or both for a 21 × 21 mm grid. An unselected axis uses 42 mm steps. Draw, move or resize bins on this grid. Switching the spacing leaves existing bins in place. Each drawer remembers its settings. To move a bin from a side edge strip, enable **X**. For a front or back strip, enable **Y**.
 
 In the standalone bin designer, select **0.5 × 1**, **1 × 0.5** or **0.5 × 0.5** under **Dimensions**. Fractional bins and bins offset by half a cell use 21 × 21 mm feet. Keep bins off shaded edge strips when syncing with a GridClick baseplate.
 

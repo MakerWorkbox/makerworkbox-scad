@@ -295,7 +295,7 @@ pub(super) fn capture(
     frame(&gpu, &h.ctx, h.output())
         .save(root.join("blocked-split.png"))
         .unwrap();
-    for axis in ["X", "Y"] {
+    for axis in ["Half grid X", "Half grid Y"] {
         h.get_by_role_and_label(egui::Role::CheckBox, axis).click();
         h.run_steps(4);
     }

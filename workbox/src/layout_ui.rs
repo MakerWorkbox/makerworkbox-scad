@@ -21,13 +21,18 @@ mod resize;
 mod top_view;
 mod views;
 use views::{Mode, Split};
-fn half_grid(ui: &mut Ui, plan: &mut Layout) {
+fn half_grid(ui: &mut Ui, plan: &mut Layout) -> bool {
     ui.label("Half grid");
+    let mut changed = false;
     for (on, axis) in plan.half_grid.iter_mut().zip(["X", "Y"]) {
-        ui.checkbox(on, axis).on_hover_text(format!(
+        let check = ui.checkbox(on, axis).on_hover_text(format!(
             "Use 21 mm steps along {axis}. Existing bins keep their size and position."
         ));
+        ui.ctx()
+            .accesskit_node_builder(check.id, |n| n.set_label(format!("Half grid {axis}")));
+        changed |= check.changed();
     }
+    changed
 }
 
 #[derive(Default)]
@@ -493,11 +498,14 @@ impl Planner {
             && !self.moving
             && response.drag_started()
             && let Some((section, x, y)) = ui.input(|i| i.pointer.press_origin()).and_then(pick)
-            && let Some([sx, sy]) = self.snap(p, section, x, y)
         {
             let hit = tile_at(p, section, x, y);
-            if !hit.is_some_and(|i| p.tiles[i].bin.shape.is_some()) {
-                self.drag = Some((section, sx, sy, hit));
+            if let Some([sx, sy]) = self.snap(p, section, x, y) {
+                if !hit.is_some_and(|i| p.tiles[i].bin.shape.is_some()) {
+                    self.drag = Some((section, sx, sy, hit));
+                }
+            } else {
+                self.placement_error = Some(p.edge_hint(x, y));
             }
         }
         let cursor = response.interact_pointer_pos().and_then(pick);
@@ -508,6 +516,13 @@ impl Planner {
             ui.ctx().request_repaint();
         }
         let mut ghosts = Vec::new();
+        if response.drag_stopped()
+            && self.drag.is_some()
+            && let Some((section, x, y)) = cursor
+            && self.snap(p, section, x, y).is_none()
+        {
+            self.placement_error = Some(p.edge_hint(x, y));
+        }
         if let Some((start, sx, sy, index)) = self.drag
             && let Some((section, x, y)) = cursor
             && let Some([x, y]) = self.snap(p, section, x, y)
@@ -966,7 +981,9 @@ impl Desktop {
                     modes.iter().position(|&m| m == planner.mode).unwrap(),
                 )];
                 if plan.case.is_none() {
-                    half_grid(ui, &mut plan);
+                    if half_grid(ui, &mut plan) {
+                        planner.placement_error = None;
+                    }
                 } else if plan.case.is_some_and(Case::offers_half_depth) {
                     ui.checkbox(&mut planner.hf_pairs, "Half bins")
                         .on_hover_text("Click an empty cell to place two half bins. Move and resize in half-depth steps.");
@@ -1214,7 +1231,7 @@ fn half_grid_changes_placement_per_axis_and_leaves_existing_bins_alone() {
                 (Planner::default(), plan),
             );
         h.run();
-        for (selected, label) in axes.into_iter().zip(["X", "Y"]) {
+        for (selected, label) in axes.into_iter().zip(["Half grid X", "Half grid Y"]) {
             if selected {
                 h.get_by_label(label).click();
                 h.run();
@@ -1321,6 +1338,73 @@ fn hf_planner_size_actions() {
         assert_eq!(p.tiles[3].start(), [3, 2]);
         assert_eq!(p.used_cells(), 2.);
         p.validate().unwrap();
+    }
+}
+
+#[test]
+fn labelled_pair_reports_clearance_before_splitting() {
+    for case in [Case::Medium, Case::Legacy] {
+        let mut p = Layout::for_case(case);
+        let mut b = case.bin();
+        b.finish.label = crate::bin::Label::Snap;
+        p.tiles.push(Tile::new(0, 0, b));
+        for thickness in [1.2, 0.9] {
+            p.tiles[0].bin.hf.as_mut().unwrap().wall = thickness;
+            let original = p.clone();
+            assert!(p.split_hf_cell(0, false).unwrap_err().contains("0.85 mm"));
+            assert_eq!(p, original);
+        }
+        p.tiles[0].bin.hf.as_mut().unwrap().wall = 0.85;
+        p.split_hf_cell(0, false).unwrap();
+        assert_eq!(p.tiles.len(), 2);
+    }
+}
+
+#[test]
+fn dragging_from_a_disabled_strip_identifies_the_axis() {
+    use egui_kittest::Harness;
+    let mut p = Layout {
+        width: 105.,
+        depth: 84.,
+        half_edges: [false, false, false, true],
+        ..Default::default()
+    };
+    let mut tile = Tile::new(0, 0, p.new_bin(1, 1));
+    tile.bin.set_half_units([1, 2]);
+    tile.set_start([0, 1]);
+    p.tiles.push(tile);
+    p.validate().unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(516., 416.))
+        .build_ui_state(
+            |ui, (planner, p)| planner.board(ui, p),
+            (Planner::default(), p.clone()),
+        );
+    let a = egui::pos2(54., 110.);
+    let b = egui::pos2(175., 110.);
+    for half in [false, true] {
+        h.state_mut().1.half_grid[0] = half;
+        h.hover_at(a);
+        h.run();
+        h.drag_at(a);
+        h.run();
+        h.hover_at(b);
+        h.run();
+        h.drop_at(b);
+        h.run();
+        if !half {
+            assert_eq!(h.state().1, p);
+            assert!(
+                h.state()
+                    .0
+                    .placement_error
+                    .as_ref()
+                    .unwrap()
+                    .contains("Half grid X")
+            );
+        } else {
+            assert_eq!(h.state().1.tiles[0].start(), [1, 1]);
+        }
     }
 }
 

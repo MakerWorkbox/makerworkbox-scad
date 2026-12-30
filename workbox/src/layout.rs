@@ -270,6 +270,18 @@ impl Layout {
     pub fn needs_v26(&self) -> bool {
         self.half_grid.contains(&true) || !self.reserved_cells.is_empty()
     }
+    pub fn edge_hint(&self, x: u8, y: u8) -> String {
+        let [w, d] = self.grid();
+        let axis = match (
+            !self.half_grid[0] && (x == 0 || x > 2 * w),
+            !self.half_grid[1] && (y == 0 || y > 2 * d),
+        ) {
+            (true, true) => "X and Y",
+            (true, _) => "X",
+            _ => "Y",
+        };
+        format!("Turn on Half grid {axis} to use this edge strip.")
+    }
     pub fn grid_steps(&self) -> [u8; 2] {
         self.half_grid.map(|half| if half { 1 } else { 2 })
     }
@@ -562,9 +574,14 @@ impl Layout {
         }
         t.bin.set_half_units([2, 1]);
         t.bin.validate().map_err(|e| {
-            format!(
-                "The half bin doesn't fit. {e} Check the label shelf, dividers and wall thickness."
-            )
+            let hint = if t.bin.finish.label == crate::bin::Label::Snap
+                && t.bin.hf.is_some_and(|h| h.wall > 0.85)
+            {
+                "For the standard snap holder, try 0.85 mm or less under Walls and dividers."
+            } else {
+                "Check the label shelf, dividers and wall thickness."
+            };
+            format!("The half bin doesn't fit. {e} {hint}")
         })?;
         let mut second = t.duplicate();
         if !copy_art {

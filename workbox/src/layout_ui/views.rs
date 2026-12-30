@@ -362,9 +362,9 @@ impl Planner {
                 .and_then(|i| trial.tiles.get_mut(i))
                 .ok_or("Select a bin to move.")?;
             t.section = section;
-            let Some(start) = self.snap(p, section, x, y) else {
-                return Ok(());
-            };
+            let start = self
+                .snap(p, section, x, y)
+                .ok_or_else(|| p.edge_hint(x, y))?;
             t.set_start(start);
             trial.validate()?;
             *p = trial;
@@ -372,9 +372,9 @@ impl Planner {
         } else if let Some(i) = p.tiles.iter().position(|t| t.covers(section, x, y)) {
             self.selected = Some(i);
         } else {
-            let Some(start) = self.snap(p, section, x, y) else {
-                return Ok(());
-            };
+            let start = self
+                .snap(p, section, x, y)
+                .ok_or_else(|| p.edge_hint(x, y))?;
             let tile = Self::draw_tile(p, section, start, self.steps(p, section));
             self.selected = Some(self.place(p, tile)?);
         }
@@ -413,7 +413,12 @@ mod tests {
             ..Default::default()
         };
         let mut planner = Planner::default();
-        planner.pick_cell(&mut p, [-70., 50., 0.]).unwrap();
+        assert!(
+            planner
+                .pick_cell(&mut p, [-70., 50., 0.])
+                .unwrap_err()
+                .contains("Half grid X and Y")
+        );
         assert!(p.tiles.is_empty());
         planner.pick_cell(&mut p, [-30., 10., 0.]).unwrap();
         planner.pick_cell(&mut p, [10., 10., 0.]).unwrap();
