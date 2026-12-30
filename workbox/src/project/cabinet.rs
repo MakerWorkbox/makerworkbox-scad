@@ -35,11 +35,9 @@ impl Cabinet {
             .stored
             .iter()
             .flat_map(|(_, d)| d.layout.tiles.iter().map(|t| &t.bin));
-        let stored = if self
-            .stored
-            .iter()
-            .any(|(_, d)| !d.layout.reserved_cells.is_empty())
-        {
+        let stored = if self.stored.iter().any(|(_, d)| {
+            d.layout.needs_v26() || d.interior.as_ref().is_some_and(Layout::needs_v26)
+        }) {
             26
         } else if self.stored.iter().any(|(_, d)| {
             d.layout.has_labels() || d.interior.as_ref().is_some_and(Layout::has_labels)

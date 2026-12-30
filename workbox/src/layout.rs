@@ -135,6 +135,9 @@ impl Tile {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
+    /// Use 21 mm steps along the selected axes, without moving existing bins.
+    #[serde(default, skip_serializing_if = "no_offset")]
+    pub half_grid: [bool; 2],
     /// Whole Gridfinity cells reserved for hardware, measured from the back left.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub reserved_cells: std::collections::BTreeSet<[u8; 2]>,
@@ -167,6 +170,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             case: None,
+            half_grid: [false; 2],
             reserved_cells: Default::default(),
             half_edges: [false; 4],
             alignment: default_alignment(),
@@ -262,6 +266,26 @@ impl Layout {
             );
         }
         Ok(())
+    }
+    pub fn needs_v26(&self) -> bool {
+        self.half_grid.contains(&true) || !self.reserved_cells.is_empty()
+    }
+    pub fn grid_steps(&self) -> [u8; 2] {
+        self.half_grid.map(|half| if half { 1 } else { 2 })
+    }
+    /// Physical steps and extra edge strips shared by the plan and 3D floor.
+    pub fn axis_spans(&self, region: Region, axis: usize) -> impl Iterator<Item = (f64, bool)> {
+        let [north, east, south, west] = region.edges;
+        let (before, after) = [(west, east), (north, south)][axis];
+        let divisions = if self.half_grid[axis] { 2 } else { 1 };
+        before
+            .then_some((21., true))
+            .into_iter()
+            .chain(std::iter::repeat_n(
+                (region.pitch[axis] / divisions as f64, false),
+                usize::from(region.cells[axis]) * divisions,
+            ))
+            .chain(after.then_some((21., true)))
     }
     pub fn needs_v21(&self) -> bool {
         self.case.is_some()
@@ -395,6 +419,9 @@ impl Layout {
         if !self.grid().iter().all(|n| (1..=24).contains(n)) || !(3..=20).contains(&self.height) {
             return Err("Use 1–24 cells per side and 3–20 U height.".into());
         }
+        if self.case.is_some() && self.half_grid.contains(&true) {
+            return Err("Half grid is available for Gridfinity layouts only.".into());
+        }
         let [columns, rows] = self.grid();
         if let Some(&[x, y]) = self
             .reserved_cells
@@ -484,6 +511,75 @@ impl Layout {
         }
         Ok(())
     }
+    /// Place two separate HF bins in the same complete cell. A fixed cell is
+    /// used for a canvas pick. The sidebar searches whole cells in section order.
+    pub fn add_hf_pair(
+        &mut self,
+        mut tile: Tile,
+        cell: Option<(Section, [u8; 2])>,
+    ) -> Result<usize, String> {
+        if !self.case.is_some_and(Case::offers_half_depth) || tile.bin.shape.is_some() {
+            return Err("Choose a rectangular HF medium bin.".into());
+        }
+        let (section, start) = if let Some(location) = cell {
+            location
+        } else {
+            let empty = self.regions().into_iter().find_map(|r| {
+                for row in 0..r.cells[1] {
+                    for col in 0..r.cells[0] {
+                        let [x, y] = [2 * col + 1, 2 * row + 1];
+                        if !self.tiles.iter().any(|t| {
+                            (x..=x + 1).any(|a| (y..=y + 1).any(|b| t.covers(r.section, a, b)))
+                        }) {
+                            return Some((r.section, [x, y]));
+                        }
+                    }
+                }
+                None
+            });
+            empty.ok_or("Two half bins need one empty cell.")?
+        };
+        let mut trial = self.clone();
+        tile.section = section;
+        tile.set_start(start);
+        tile.bin.set_half_units([2, 2]);
+        let index = trial.tiles.len();
+        trial.tiles.push(tile);
+        trial.split_hf_cell(index, true)?;
+        *self = trial;
+        Ok(index)
+    }
+
+    pub fn split_hf_cell(&mut self, index: usize, copy_art: bool) -> Result<(), String> {
+        let mut trial = self.clone();
+        let t = trial.tiles.get_mut(index).ok_or("Select a bin first.")?;
+        if !trial.case.is_some_and(Case::offers_half_depth)
+            || t.bin.shape.is_some()
+            || t.span() != [2, 2]
+            || t.offset.contains(&true)
+        {
+            return Err("Select a 1 × 1 HF medium bin aligned with a whole cell.".into());
+        }
+        t.bin.set_half_units([2, 1]);
+        t.bin.validate().map_err(|e| {
+            format!(
+                "The half bin doesn't fit. {e} Check the label shelf, dividers and wall thickness."
+            )
+        })?;
+        let mut second = t.duplicate();
+        if !copy_art {
+            second.name.clear();
+            second.labels = None;
+        }
+        let [x, y] = t.start();
+        let [dx, dy] = t.section.orient([0, 1]);
+        second.set_start([x + dx, y + dy]);
+        trial.tiles.push(second);
+        trial.validate()?;
+        *self = trial;
+        Ok(())
+    }
+
     pub fn add(&mut self, mut tile: Tile) -> Result<usize, String> {
         if tile.bin.shape.is_some() {
             let mut trial = self.clone();
@@ -495,26 +591,18 @@ impl Layout {
         for r in self.regions() {
             tile.section = r.section;
             let [w, d] = tile.span();
-            let half = self.case.is_none()
-                && (tile.bin.half.contains(&true)
-                    || self
-                        .tiles
-                        .iter()
-                        .any(|t| !no_offset(&t.offset) || t.bin.half.contains(&true)));
             let [dx, dy] = if self.case.is_some() {
                 r.section.orient([2, 1])
-            } else if half {
-                [1, 1]
             } else {
-                [2, 2]
+                self.grid_steps()
             };
             let [lo, hi] = r.bounds();
-            let start = if half { lo } else { [1, 1] };
+            let start = [0, 1].map(|i| if [dx, dy][i] == 1 { lo[i] } else { 1 });
             // Fill both halves of a long HF edge before opening another cell.
             let inner =
                 usize::from(self.case.is_some() && tile.bin.half[1] && r.section == Section::Main);
             let outer = 1 - inner;
-            let range = |i: usize| (start[i]..hi[i]).step_by([dx, dy][i]);
+            let range = |i: usize| (start[i]..hi[i]).step_by(usize::from([dx, dy][i]));
             for a in range(outer) {
                 for b in range(inner) {
                     let [x, y] = if inner == 0 { [b, a] } else { [a, b] };
@@ -596,6 +684,7 @@ impl Layout {
             });
             indices
         });
+        let [dx, dy] = self.grid_steps().map(usize::from);
         for (w, d) in sizes {
             if options.iter().any(|(_, p)| p.grid() == [w, d]) {
                 continue;
@@ -608,10 +697,13 @@ impl Layout {
                     let [width, depth] = tile.span();
                     let mask = (1u32 << width) - 1;
                     let mut found = false;
-                    for y in 0..=2 * d - depth {
+                    for y in (0..=2 * d - depth).step_by(dy) {
                         let rows = &mut used[y as usize..(y + depth) as usize];
                         let blocked = rows.iter().fold(0, |a, b| a | b);
-                        if let Some(x) = (0..=2 * w - width).find(|x| blocked & (mask << x) == 0) {
+                        if let Some(x) = (0..=2 * w - width)
+                            .step_by(dx)
+                            .find(|x| blocked & (mask << x) == 0)
+                        {
                             for row in rows {
                                 *row |= mask << x;
                             }
@@ -788,6 +880,7 @@ mod tests {
     #[test]
     fn adjacent_quarters_share_one_cell_and_round_trip() {
         let mut p = Layout {
+            half_grid: [true; 2],
             width: 42.,
             depth: 42.,
             ..Default::default()

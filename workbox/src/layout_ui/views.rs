@@ -176,35 +176,6 @@ impl Planner {
         } else {
             0.
         };
-        if !plan.reserved_cells.is_empty() {
-            let r = plan.regions()[0];
-            let ink = ui.visuals().warn_fg_color;
-            for &[col, row] in &plan.reserved_cells {
-                let position = |x, y| {
-                    self.view.project_point([
-                        r.origin[0] + (f64::from(col) + x) * r.pitch[0] - w / 2.,
-                        d / 2. - r.origin[1] - (f64::from(row) + y) * r.pitch[1],
-                        z,
-                    ])
-                };
-                if let [Some(a), Some(b), Some(c), Some(d)] = [
-                    position(0.03, 0.03),
-                    position(0.97, 0.03),
-                    position(0.97, 0.97),
-                    position(0.03, 0.97),
-                ] {
-                    ui.painter().add(egui::Shape::convex_polygon(
-                        vec![a, b, c, d],
-                        ink.gamma_multiply(0.14),
-                        Stroke::new(1., ink),
-                    ));
-                    ui.painter()
-                        .line_segment([a.lerp(c, 0.3), a.lerp(c, 0.7)], (2., ink));
-                    ui.painter()
-                        .line_segment([b.lerp(d, 0.3), b.lerp(d, 0.7)], (2., ink));
-                }
-            }
-        }
         let draw = |[x, y, a, b]: [f64; 4], height: f64, c: Color32| {
             let points = [[x, y], [x + a, y], [x + a, y + b], [x, y + b]]
                 .into_iter()
@@ -292,30 +263,51 @@ impl Planner {
         }
     }
     pub(super) fn steps(&self, p: &Layout, section: Section) -> [u8; 2] {
-        if !self.half_snap || p.case.is_some_and(|case| !case.offers_half_depth()) {
-            [2, 2]
-        } else if p.case.is_some() {
+        if p.case.is_none() {
+            p.grid_steps()
+        } else if self.hf_pairs && p.case.is_some_and(Case::offers_half_depth) {
             section.orient([2, 1])
         } else {
-            [1, 1]
+            [2, 2]
         }
     }
     pub(super) fn snap(&self, p: &Layout, section: Section, x: u8, y: u8) -> Option<[u8; 2]> {
         let steps = self.steps(p, section);
-        if steps == [1, 1] {
-            return Some([x, y]);
-        }
-        if x == 0 || y == 0 {
-            return None;
-        }
-        let [x, y] = [0, 1].map(|i| 1 + (([x, y][i] - 1) / steps[i]) * steps[i]);
-        if p.case.is_none() {
-            let [w, d] = p.grid();
-            if x > 2 * w || y > 2 * d {
-                return None;
+        let mut start = [x, y];
+        for axis in 0..2 {
+            if steps[axis] == 2 {
+                let n = start[axis];
+                if n == 0 || (p.case.is_none() && n > 2 * p.grid()[axis]) {
+                    return None;
+                }
+                start[axis] = n - (n - 1) % 2;
             }
         }
-        Some([x, y])
+        Some(start)
+    }
+
+    // Pair only a new half-depth HF bin. Leave imported halves, explicit
+    // duplicates, moves and edits independent.
+    pub(super) fn place(&self, plan: &mut Layout, tile: Tile) -> Result<usize, String> {
+        if plan.case.is_some_and(Case::offers_half_depth) && tile.bin.half_units() == [2, 1] {
+            let start = tile.start().map(|n| n - (n - 1) % 2);
+            let section = tile.section;
+            let [x, y] = start;
+            if !plan
+                .tiles
+                .iter()
+                .any(|t| (x..=x + 1).any(|a| (y..=y + 1).any(|b| t.covers(section, a, b))))
+            {
+                return plan.add_hf_pair(tile, Some((section, start)));
+            }
+        }
+        let index = plan.tiles.len();
+        plan.tiles.push(tile);
+        if let Err(e) = plan.validate() {
+            plan.tiles.pop();
+            return Err(e);
+        }
+        Ok(index)
     }
     pub(super) fn draw_tile(p: &Layout, section: Section, start: [u8; 2], span: [u8; 2]) -> Tile {
         let [w, d] = section.orient(span);
@@ -380,16 +372,11 @@ impl Planner {
         } else if let Some(i) = p.tiles.iter().position(|t| t.covers(section, x, y)) {
             self.selected = Some(i);
         } else {
-            let mut trial = p.clone();
             let Some(start) = self.snap(p, section, x, y) else {
                 return Ok(());
             };
-            trial
-                .tiles
-                .push(Self::draw_tile(p, section, start, self.steps(p, section)));
-            trial.validate()?;
-            self.selected = Some(p.tiles.len());
-            *p = trial;
+            let tile = Self::draw_tile(p, section, start, self.steps(p, section));
+            self.selected = Some(self.place(p, tile)?);
         }
         self.reveal_editor = true;
         Ok(())
@@ -450,10 +437,8 @@ mod tests {
             half_edges: [true; 4],
             ..Default::default()
         };
-        let mut planner = Planner {
-            half_snap: true,
-            ..Default::default()
-        };
+        p.half_grid = [true; 2];
+        let mut planner = Planner::default();
         for point in [
             [-32., 32., 0.],
             [32., 32., 0.],
@@ -471,7 +456,7 @@ mod tests {
         assert_eq!(before, p);
         planner.pick_cell(&mut p, [10., -10., 0.]).unwrap();
         assert_eq!(p.regions()[0].rect(&p.tiles[3]), [42., 42., 21., 21.]);
-        planner.half_snap = false;
+        p.half_grid = [false; 2];
         planner.pick_cell(&mut p, [-32., 32., 0.]).unwrap();
         assert_eq!(planner.selected, Some(0));
         p.half_edges[3] = false;

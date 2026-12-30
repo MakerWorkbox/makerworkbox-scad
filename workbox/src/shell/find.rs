@@ -66,6 +66,11 @@ fn matches(query: &str) -> Vec<Item> {
             });
         }
     }
+    entries.push(Item {
+        title: "Planner grid",
+        keywords: "gridfinity half grid spacing edge strips x y blocked cells HF half bins pairs",
+        target: Target::Workspace(Tab::Layout),
+    });
     for (tab, title, keywords) in [
         (
             Tab::Bins,

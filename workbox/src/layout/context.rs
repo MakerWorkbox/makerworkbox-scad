@@ -8,6 +8,7 @@ const FLOOR: Color = Color(0x526473ff);
 const CELL: Color = Color(0x8193a1ff);
 const HALF: Color = Color(0x619c9aff);
 const WALL: f64 = 3.;
+const BLOCKED: Color = Color(0xffaa22ff);
 
 impl Layout {
     pub fn render_context(
@@ -62,29 +63,36 @@ impl Layout {
             tray.block([wing + WALL, d - 13., gap - 2. * WALL, 16.], [0., 9.], RIM);
         }
         for region in regions {
-            let [north, east, south, west] = self.half_edges;
-            let spans = |axis: usize, before: bool, after: bool| {
-                before
-                    .then_some(21.)
-                    .into_iter()
-                    .chain(std::iter::repeat_n(
-                        region.pitch[axis],
-                        usize::from(region.cells[axis]),
-                    ))
-                    .chain(after.then_some(21.))
-            };
+            let [north, _, _, west] = self.half_edges;
             let mut y = region.origin[1] - if north { 21. } else { 0. };
-            for h in spans(1, north, south) {
+            for (h, edge_y) in self.axis_spans(region, 1) {
                 if cancel() {
                     return Err("Canceled".into());
                 }
                 let mut x = region.origin[0] - if west { 21. } else { 0. };
-                for width in spans(0, west, east) {
-                    let color = if width == 21. || h == 21. { HALF } else { CELL };
+                for (width, edge_x) in self.axis_spans(region, 0) {
+                    let color = if edge_x || edge_y { HALF } else { CELL };
                     tray.block([x + 0.6, y + 0.6, width - 1.2, h - 1.2], [-0.6, 0.], color);
                     x += width;
                 }
                 y += h;
+            }
+        }
+        // Part of the preview floor so bins in front occlude the marks.
+        let origin = self.grid_origin();
+        for &[col, row] in &self.reserved_cells {
+            let x = origin[0] + f64::from(col) * 42. + 21.;
+            let y = origin[1] + f64::from(row) * 42. + 21.;
+            tray.block([x - 20., y - 20., 40., 40.], [0., 0.4], Color(0x805522ff));
+            for sign in [-1., 1.] {
+                let start = tray.scene.vertices.len();
+                tray.block([x - 15., y - 1.75, 30., 3.5], [0.4, 1.2], BLOCKED);
+                for point in &mut tray.scene.vertices[start..] {
+                    let dx = point[0] - (x - w / 2.);
+                    let dy = point[1] - (d / 2. - y);
+                    point[0] = x - w / 2. + (dx - sign * dy) * std::f64::consts::FRAC_1_SQRT_2;
+                    point[1] = d / 2. - y + (sign * dx + dy) * std::f64::consts::FRAC_1_SQRT_2;
+                }
             }
         }
         if tray.scene.triangles.len() > 4_000_000 {
@@ -161,6 +169,33 @@ mod tests {
             plan.render_context(&mut Engine::default(), &|| true)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn half_grid_subdivides_the_preview_floor_and_blocked_cells_never_print() {
+        let mut plan = Layout {
+            width: 84.,
+            depth: 42.,
+            ..Default::default()
+        };
+        for (axes, count) in [([true, false], 4), ([false, true], 4), ([true, true], 8)] {
+            plan.half_grid = axes;
+            let mesh = preview(&plan);
+            assert_eq!(
+                mesh.colors.iter().filter(|&&c| c == CELL).count(),
+                12 * count
+            );
+        }
+        plan.reserved_cells.insert([0, 0]);
+        assert_eq!(
+            preview(&plan)
+                .colors
+                .iter()
+                .filter(|&&c| c == BLOCKED)
+                .count(),
+            24
+        );
+        assert!(plan.jobs(&[]).unwrap().is_empty());
     }
 
     #[test]

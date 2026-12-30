@@ -295,6 +295,49 @@ pub(super) fn capture(
     frame(&gpu, &h.ctx, h.output())
         .save(root.join("blocked-split.png"))
         .unwrap();
+    for axis in ["X", "Y"] {
+        h.get_by_role_and_label(egui::Role::CheckBox, axis).click();
+        h.run_steps(4);
+    }
+    assert_eq!(h.state().history.project().layout.half_grid, [true, true]);
+    h.get_by_label("Add 0.5 × 0.5").click();
+    h.run_steps(5);
+    for _ in 0..100 {
+        if h.state().planner.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert!(h.state().planner.ready());
+    let plan = &h.state().history.project().layout;
+    assert_eq!(plan.tiles[0].bin.units(), [0.5, 0.5]);
+    assert_eq!(plan.tiles[0].start(), [5, 1]);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("half-grid.png"))
+        .unwrap();
+    h.state_mut().planner.clear_selection();
+    h.state_mut()
+        .history
+        .set_layout(layout::Layout::for_case(hf::Case::Medium))
+        .unwrap();
+    h.run_steps(6);
+    h.get_by_label("Add two half bins").click();
+    h.run_steps(6);
+    for _ in 0..100 {
+        if h.state().planner.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert!(h.state().planner.ready());
+    let plan = &h.state().history.project().layout;
+    assert_eq!(plan.tiles.len(), 2);
+    assert_eq!(plan.used_cells(), 1.);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("hf-pair.png"))
+        .unwrap();
 }
 
 // The default test pass lacks the Depth32Float attachment used by the CAD callbacks.

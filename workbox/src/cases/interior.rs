@@ -33,6 +33,7 @@ impl Design {
     pub(crate) fn fit_plan(&self, plan: &Layout) -> Result<Layout, String> {
         let mut resized = self.blank_plan();
         resized.height = plan.height.min(resized.height);
+        resized.half_grid = plan.half_grid;
         resized.tiles.clone_from(&plan.tiles);
         self.check_plan(&resized)?;
         Ok(resized)

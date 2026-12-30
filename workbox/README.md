@@ -42,11 +42,13 @@ Use **Labels > Library** to append or export labels as CSV. Start with [labels.c
 
 Save spreadsheets as UTF-8 CSV with commas. Keep the exported `settings` column to preserve details such as pockets and fonts. Remove it for new designs that use defaults.
 
-For HF medium organizers, choose **Half bin · 1 × 0.5** in the bin designer or on the **Selected bin** tab. In **Planner > Layout**, choose **Add half bin · 1 × 0.5** twice to fill one cell. **Snap to half depth** changes how you draw, move and resize bins. It follows the rotated front corners. HF large uses whole cells.
+For either HF medium organizer, select **Planner > Layout > Add two half bins**. This fills one empty cell with two independent bins. To choose a cell, turn on **Half bins** and click the cell. The split follows the long edge, including in rotated corners. Click the empty half of a partly filled cell to add a single bin. Drag across multiple steps to draw a larger bin.
+
+Select a whole 1 × 1 bin and choose **Split into two half bins** to keep its name and labels on the first half. **Add current pair** copies the current half bin and its artwork to both halves. Undo removes the pair together. HF large uses whole cells.
 
 To make one open HF bin across sections, choose **Planner > Layout > Draw custom bin**. Click adjoining cells in the picker or on the layout. Click a cell again to remove it. For example, select all four cells in a front corner and the three directly behind them. Choose **Create bin**. To change the footprint, select the bin and choose **Edit footprint**. Custom bins use whole cells, standard walls and one compartment.
 
-Desktop reads project versions 1 through 26 and saves the version required by the project contents. Use **Save as** to keep a copy for older builds. Blocked drawer cells require version 26. SCAD parts and linked queue items require version 25. Placed bin labels require version 24. HF walls thinner than 1 mm and custom floors require version 23. Custom HF footprints require version 22. Half-depth HF bins require version 21. Named or multiple drawers require version 20. Individual bin labels require version 19. Side shelves, front HF shelves and repeated Gridfinity snap slots require version 18. Half-size bins, half-cell placements and tool pockets require version 17. Explicit part-to-stock assignments require version 16. Projects with both cut plans, an SBC enclosure, a second bin system, an inline bin label, reserved edges, or a custom grid origin require version 15. The label library uses version 10. Editing a socket, negative volume, or spacer adds accessory settings and uses version 11.
+Desktop reads project versions 1 through 26 and saves the version required by the project contents. Use **Save as** to keep a copy for older builds. Half-grid settings and blocked drawer cells require version 26. SCAD parts and linked queue items require version 25. Placed bin labels require version 24. HF walls thinner than 1 mm and custom floors require version 23. Custom HF footprints require version 22. Half-depth HF bins require version 21. Named or multiple drawers require version 20. Individual bin labels require version 19. Side shelves, front HF shelves and repeated Gridfinity snap slots require version 18. Half-size bins, half-cell placements and tool pockets require version 17. Explicit part-to-stock assignments require version 16. Projects with both cut plans, an SBC enclosure, a second bin system, an inline bin label, reserved edges, or a custom grid origin require version 15. The label library uses version 10. Editing a socket, negative volume, or spacer adds accessory settings and uses version 11.
 
 ## Leave space for drawer hardware
 
@@ -80,7 +82,9 @@ Clear **Customize each label** to use the shared design again. Your individual d
 5. Set the width, length, rotation and clearance for each pocket. Positive X moves right and positive Y moves toward the back. Overlap pockets at different depths to make a stepped recess.
 6. Select **Save tool…** for one pocket or **Save all…** for the set. In another solid bin, select **Load tools…** to append a saved profile. Check the preview before exporting. Invalid edits stay pending and do not change the printable model.
 
-In **Gridfinity bins > Dimensions** or **Planner > Place a bin**, select **0.5 × 1**, **1 × 0.5**, or **0.5 × 0.5**. The Planner turns on **Snap to half cells** for these sizes. Use the width and depth controls for larger bins in 21 mm increments. Fractional bins and bins offset by half a cell use 21 × 21 mm feet. HF organizers retain their original pitches. Keep bins off shaded edge strips when syncing with a GridClick baseplate.
+In **Planner**, use **Half grid** above the layout. Select **X** for 21 mm width steps, **Y** for 21 mm depth steps or both for a 21 × 21 mm grid. An unselected axis uses 42 mm steps. Draw, move or resize bins on this grid. Switching the spacing leaves existing bins in place. Each drawer remembers its settings.
+
+In the standalone bin designer, select **0.5 × 1**, **1 × 0.5** or **0.5 × 0.5** under **Dimensions**. Fractional bins and bins offset by half a cell use 21 × 21 mm feet. Keep bins off shaded edge strips when syncing with a GridClick baseplate.
 
 ## Customize SCAD models
 
@@ -129,7 +133,7 @@ Choose **Model > Save design as** for a `.mwdesign` file. It stores parameter va
 
 ## Plan a Gridfinity drawer
 
-1. Select **Planner** and enter the inside width and depth in millimeters. Set the height for new bins and select **Apply size**. Under **Half cells (21 mm)**, select any combination of edges. The shaded border reserves space around the 42 mm bin grid.
+1. Select **Planner** and enter the inside width and depth in millimeters. Set the height for new bins and select **Apply size**. Under **Extra edge strips (21 mm)**, select any combination of edges. The shaded border reserves space around the 42 mm bin grid.
 2. In **3D**, select a cell to add a bin or select a bin to edit it. Choose **Move**, then select its new back-left cell. In **Split** or **Layout**, drag across empty cells in the grid to draw a bin. Drag an existing bin to move it. Hover over a bin and select **Customize** to edit its pockets, shelf, and dividers, or **Delete** to remove it. Names identify bins in the plan and do not create printed labels.
 3. To customize a bin, select **Copy to bin designer**. After editing, return to **Planner**, select the original bin, and choose **Replace with current bin**. To add a separate copy, select **Add current**.
 4. Select **Fit grid to bins** to change the drawer dimensions to a suggested grid of up to 12 × 12 cells. The suggestions keep bin settings and orientations. Use **Undo** to restore the measured dimensions.

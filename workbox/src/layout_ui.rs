@@ -21,6 +21,15 @@ mod resize;
 mod top_view;
 mod views;
 use views::{Mode, Split};
+fn half_grid(ui: &mut Ui, plan: &mut Layout) {
+    ui.label("Half grid");
+    for (on, axis) in plan.half_grid.iter_mut().zip(["X", "Y"]) {
+        ui.checkbox(on, axis).on_hover_text(format!(
+            "Use 21 mm steps along {axis}. Existing bins keep their size and position."
+        ));
+    }
+}
+
 #[derive(Default)]
 pub struct Planner {
     reserving: bool,
@@ -34,7 +43,7 @@ pub struct Planner {
     mode: Mode,
     split: Split,
     moving: bool,
-    half_snap: bool,
+    hf_pairs: bool,
     footprint: Option<u64>,
     resize: Option<resize::Drag>,
     bin_panel: bool,
@@ -163,7 +172,7 @@ impl Planner {
                     p.height = *h;
                 }
             });
-            crate::shell::section(ui, "Half cells (21 mm)");
+            crate::shell::section(ui, "Extra edge strips (21 mm)");
             ui.horizontal_wrapped(|ui| {
                 for (on, label) in p
                     .half_edges
@@ -178,8 +187,11 @@ impl Planner {
             }
             let [cols, rows] = p.grid();
             let [usable_w, usable_d] = p.usable();
+            let [dx, dy] = p.grid_steps();
             ui.small(format!(
-                "42 mm grid  ·  {:.2} × {:.2} mm left over",
+                "{} × {} mm grid  ·  {:.2} × {:.2} mm left over",
+                dx * 21,
+                dy * 21,
                 usable_w - f64::from(cols) * 42.,
                 usable_d - f64::from(rows) * 42.
             ));
@@ -264,36 +276,32 @@ impl Planner {
             self.moving = false;
             return Ok(());
         }
-        if p.case.is_none()
-            && let Some(span) = crate::sidebar::grid_half_sizes(ui, None)
-        {
-            let mut bin = p.new_bin(1, 1);
-            bin.set_half_units(span);
-            self.selected = Some(p.add(Tile::new(0, 0, bin))?);
-            self.half_snap = true;
-            self.moving = false;
-        }
         ui.horizontal_wrapped(|ui| {
             if p.case.is_some_and(Case::offers_half_depth)
                 && ui
-                    .button("Add half bin · 1 × 0.5")
-                    .on_hover_text("Half the long edge of one HF cell")
+                    .button("Add two half bins")
+                    .on_hover_text("Fill one empty cell with two independent bins.")
                     .clicked()
             {
-                let mut b = p.new_bin(1, 1);
-                b.half[1] = true;
-                self.selected = Some(p.add(Tile::new(0, 0, b))?);
-                self.half_snap = true;
+                self.selected = Some(p.add_hf_pair(Tile::new(0, 0, p.new_bin(1, 1)), None)?);
                 self.moving = false;
             }
-            if ui.button("Add 1 × 1").clicked() {
-                self.selected = Some(p.add(Tile::new(0, 0, p.new_bin(1, 1)))?);
+            let mut bin = p.new_bin(1, 1);
+            bin.set_half_units(p.grid_steps());
+            let [w, d] = bin.units();
+            if ui.button(format!("Add {w} × {d}")).clicked() {
+                self.selected = Some(p.add(Tile::new(0, 0, bin))?);
                 self.moving = false;
             }
+            let pair = p.case.is_some_and(Case::offers_half_depth)
+                && current.shape.is_none()
+                && current.half_units() == [2, 1];
             if ui
                 .add_enabled(
                     current.hf.map(|h| h.case) == p.case,
-                    Button::new(if let Some(mask) = current.shape {
+                    Button::new(if pair {
+                        "Add current pair".into()
+                    } else if let Some(mask) = current.shape {
                         format!("Add current · {} cells", mask.count_ones())
                     } else {
                         format!(
@@ -308,7 +316,11 @@ impl Planner {
             {
                 let mut tile = Tile::new(0, 0, current.clone());
                 tile.copy_artwork(project);
-                self.selected = Some(p.add(tile)?);
+                self.selected = Some(if pair {
+                    p.add_hf_pair(tile, None)?
+                } else {
+                    p.add(tile)?
+                });
                 self.moving = false;
             }
             Ok::<(), String>(())
@@ -380,17 +392,35 @@ impl Planner {
             if t.bin.hf.is_some() {
                 crate::sidebar::hf_size(cols, &mut t.bin);
             } else {
-                crate::sidebar::grid_size(cols, &mut t.bin);
+                let mut span = t.bin.half_units();
+                for (axis, label) in ["Width", "Depth"].into_iter().enumerate() {
+                    if p.half_grid[axis] || span[axis] % 2 == 1 {
+                        workbox_cad_ui::theme::scaled_stepper(
+                            &mut cols[axis],
+                            label,
+                            &mut span[axis],
+                            14,
+                            2,
+                        );
+                    } else {
+                        let mut units = span[axis] / 2;
+                        workbox_cad_ui::theme::stepper(&mut cols[axis], label, &mut units, 7);
+                        span[axis] = units * 2;
+                    }
+                }
+                t.bin.set_half_units(span);
                 workbox_cad_ui::theme::stepper(&mut cols[2], "Height (U)", &mut t.bin.height, 20);
             }
         });
-        if t.bin.hf.is_none() {
-            if let Some(span) = crate::sidebar::grid_half_sizes(ui, Some(t.bin.half_units())) {
-                t.bin.set_half_units(span);
-                self.half_snap = true;
-            }
-        } else if crate::sidebar::half_bin_preset(ui, &mut t.bin) {
-            self.half_snap = true;
+        if p.case.is_some_and(Case::offers_half_depth)
+            && t.span() == [2, 2]
+            && !t.offset.contains(&true)
+            && ui
+                .button("Split into two half bins")
+                .on_hover_text("Keep the name and labels on the first half.")
+                .clicked()
+        {
+            return p.split_hf_cell(i, false);
         }
         if self.interior && !crate::sidebar::tool_editor(ui, &mut t.bin) {
             ui.columns(2, |cols| {
@@ -477,14 +507,14 @@ impl Planner {
             self.placement_error = self.choose(p, section, x, y).err();
             ui.ctx().request_repaint();
         }
-        let mut ghost = None;
+        let mut ghosts = Vec::new();
         if let Some((start, sx, sy, index)) = self.drag
             && let Some((section, x, y)) = cursor
             && let Some([x, y]) = self.snap(p, section, x, y)
             && (start == section || index.is_some())
         {
             let mut trial = p.clone();
-            let i = if let Some(i) = index {
+            let (i, valid) = if let Some(i) = index {
                 let Some(t) = trial.tiles.get_mut(i) else {
                     self.drag = None;
                     return;
@@ -500,18 +530,23 @@ impl Planner {
                     });
                     t.set_start(moved);
                 }
-                i
+                (i, trial.validate())
             } else {
                 let [dx, dy] = self.steps(p, section);
-                trial.tiles.push(Self::draw_tile(
+                let tile = Self::draw_tile(
                     p,
                     section,
                     [x.min(sx), y.min(sy)],
                     [sx.abs_diff(x) + dx, sy.abs_diff(y) + dy],
-                ));
-                trial.tiles.len() - 1
+                );
+                match self.place(&mut trial, tile.clone()) {
+                    Ok(i) => (i, Ok(())),
+                    Err(e) => {
+                        trial.tiles.push(tile);
+                        (trial.tiles.len() - 1, Err(e))
+                    }
+                }
             };
-            let valid = trial.validate();
             if response.drag_stopped() {
                 self.placement_error = valid.err();
                 if self.placement_error.is_none() {
@@ -519,7 +554,16 @@ impl Planner {
                     self.selected = Some(i);
                 }
             } else {
-                ghost = Some((trial.tiles[i].clone(), valid.is_ok()));
+                let end = if index.is_some() {
+                    i + 1
+                } else {
+                    trial.tiles.len()
+                };
+                ghosts.extend(
+                    trial.tiles[i..end]
+                        .iter()
+                        .map(|t| (t.clone(), valid.is_ok())),
+                );
             }
         }
         if !ui.input(|i| i.pointer.primary_down()) {
@@ -529,26 +573,14 @@ impl Planner {
         let stroke = ui.visuals().window_stroke;
         if p.case.is_none() {
             paint.rect_stroke(board, 0, stroke, StrokeKind::Inside);
-            let [north, east, south, west] = p.half_edges;
-            let [cols, rows] = p.grid();
-            let spans = |count: u8, low: bool, high: bool| {
-                let mut spans = Vec::new();
-                if low {
-                    spans.push(21.);
-                }
-                spans.extend(std::iter::repeat_n(42., usize::from(count)));
-                if high {
-                    spans.push(21.);
-                }
-                spans
-            };
-            let xs = spans(cols, west, east);
-            let [left, back] = regions[0].origin;
+            let [north, _, _, west] = p.half_edges;
+            let region = regions[0];
+            let [left, back] = region.origin;
             let mut y = back - if north { 21. } else { 0. };
-            for h in spans(rows, north, south) {
+            for (h, edge_y) in p.axis_spans(region, 1) {
                 let mut x = left - if west { 21. } else { 0. };
-                for &w in &xs {
-                    if w == 21. || h == 21. {
+                for (w, edge_x) in p.axis_spans(region, 0) {
+                    if edge_x || edge_y {
                         paint.rect(
                             Rect::from_min_max(point(x, y), point(x + w, y + h)).shrink(1.),
                             3,
@@ -591,19 +623,19 @@ impl Planner {
                         paint.line_segment([inner.left_bottom(), inner.right_top()], (1.5, ink));
                         continue;
                     }
-                    if dy == 1 {
-                        paint.line_segment([cell.left_center(), cell.right_center()], stroke);
+                    let step = cell.size() * vec2(f32::from(dx) / 2., f32::from(dy) / 2.);
+                    for ix in 0..(2 / dx) {
+                        for iy in 0..(2 / dy) {
+                            let min = cell.min + step * vec2(f32::from(ix), f32::from(iy));
+                            paint.rect(
+                                Rect::from_min_size(min, step).shrink(1.),
+                                3,
+                                ui.visuals().faint_bg_color,
+                                stroke,
+                                StrokeKind::Inside,
+                            );
+                        }
                     }
-                    if dx == 1 {
-                        paint.line_segment([cell.center_top(), cell.center_bottom()], stroke);
-                    }
-                    paint.rect(
-                        cell.shrink(1.),
-                        4,
-                        ui.visuals().faint_bg_color,
-                        stroke,
-                        StrokeKind::Inside,
-                    );
                 }
             }
         }
@@ -690,7 +722,7 @@ impl Planner {
                 }
             });
         }
-        if let Some((t, valid)) = ghost {
+        for (t, valid) in ghosts {
             let color = if valid {
                 accent(ui)
             } else {
@@ -925,7 +957,6 @@ impl Desktop {
         }
         canvas.show(ui, |ui| {
             let [cols, rows] = plan.grid();
-            let used = plan.used_cells();
             ui.horizontal_wrapped(|ui| {
                 let modes = [Mode::Model, Mode::Split, Mode::Layout];
                 planner.mode = modes[crate::shell::tab_strip(
@@ -935,10 +966,10 @@ impl Desktop {
                     modes.iter().position(|&m| m == planner.mode).unwrap(),
                 )];
                 if plan.case.is_none() {
-                    ui.checkbox(&mut planner.half_snap, "Snap to half cells")
-                        .on_hover_text("Draw, move and resize in 21 mm steps.");
+                    half_grid(ui, &mut plan);
                 } else if plan.case.is_some_and(Case::offers_half_depth) {
-                    ui.checkbox(&mut planner.half_snap,"Snap to half depth").on_hover_text("Draw, move and resize in half-depth steps, including the rotated front corners.");
+                    ui.checkbox(&mut planner.hf_pairs, "Half bins")
+                        .on_hover_text("Click an empty cell to place two half bins. Move and resize in half-depth steps.");
                 }
                 if ui.available_width() >= 310. {
                     if plan.legacy_hf() {
@@ -946,14 +977,19 @@ impl Desktop {
                     } else if plan.case.is_some() {
                         ui.strong("10 × 4 + two 2 × 2 sections");
                     } else {
-                        ui.strong(format!("{cols} × {rows} whole cells"));
+                        let r = plan.regions()[0];
+                        let [x, y] = [0, 1].map(|axis| plan.axis_spans(r, axis).count());
+                        ui.strong(format!("{x} × {y} grid"));
                     }
                 }
+                let [dx, dy] = plan.grid_steps();
+                let scale = 4. / f64::from(dx * dy);
                 ui.label(format!(
-                    "{} {}  ·  {used} of {} cells",
+                    "{} {}  ·  {} of {} cells",
                     plan.tiles.len(),
                     if plan.tiles.len() == 1 { "bin" } else { "bins" },
-                    plan.capacity()
+                    plan.used_cells() * scale,
+                    plan.capacity() * scale
                 ));
             });
             if let Some(e) = &self.error {
@@ -971,6 +1007,8 @@ impl Desktop {
                 "Click the new back-left cell of the bin. Press Esc to cancel."
             } else if planner.resize.is_some() {
                 "Release to resize. Press Esc to cancel."
+            } else if planner.hf_pairs && plan.case.is_some_and(Case::offers_half_depth) {
+                "Click an empty cell to place two half bins. Select either bin to edit it."
             } else if !plan.reserved_cells.is_empty() {
                 "Crossed cells are blocked. Use Block cells in Layout to change them."
             } else if planner.mode == Mode::Layout {
@@ -1151,12 +1189,12 @@ fn draw_seven_cells_in_planner() {
 }
 
 #[test]
-fn gridfinity_half_sizes_pack_one_cell() {
+fn half_grid_changes_placement_per_axis_and_leaves_existing_bins_alone() {
     use egui_kittest::{Harness, kittest::Queryable};
-    for (label, span, count) in [
-        ("0.5 × 1", [1, 2], 2),
-        ("1 × 0.5", [2, 1], 2),
-        ("0.5 × 0.5", [1, 1], 4),
+    for (axes, span, count) in [
+        ([true, false], [1, 2], 2),
+        ([false, true], [2, 1], 2),
+        ([true, true], [1, 1], 4),
     ] {
         let plan = Layout {
             width: 42.,
@@ -1165,33 +1203,77 @@ fn gridfinity_half_sizes_pack_one_cell() {
         };
         let mut h = Harness::builder()
             .with_context_setup(crate::shell::fonts)
-            .with_size(vec2(320., 1300.))
+            .with_size(vec2(360., 1200.))
             .build_ui_state(
                 |ui, (planner, p)| {
-                    if planner.selected.is_some() {
-                        planner.edit(ui, p).unwrap();
-                    } else {
-                        planner
-                            .setup(ui, p, &crate::project::Project::default())
-                            .unwrap();
-                    }
+                    ui.horizontal(|ui| half_grid(ui, p));
+                    planner
+                        .setup(ui, p, &crate::project::Project::default())
+                        .unwrap();
                 },
                 (Planner::default(), plan),
             );
         h.run();
-        for i in 0..count {
-            h.get_by_label(label).click();
-            h.run();
-            assert!(h.state().0.half_snap);
-            assert_eq!(h.state().1.tiles[i].bin.half_units(), span);
-            h.state_mut().0.clear_selection();
-            h.run();
+        for (selected, label) in axes.into_iter().zip(["X", "Y"]) {
+            if selected {
+                h.get_by_label(label).click();
+                h.run();
+            }
         }
-        let p = &h.state().1;
+        let [w, d] = span.map(|n| f32::from(n) / 2.);
+        for i in 0..count {
+            h.get_by_label(&format!("Add {w} × {d}")).click();
+            h.run();
+            assert_eq!(h.state().1.tiles[i].bin.half_units(), span);
+        }
+        let before = h.state().1.tiles.clone();
+        let p = &mut h.state_mut().1;
+        assert_eq!(p.half_grid, axes);
         p.validate().unwrap();
         assert_eq!(p.used_cells(), 1.);
         assert_eq!(p.jobs(&[]).unwrap()[0].bin().unwrap().half_units(), span);
+        p.half_grid = [false; 2];
+        p.validate().unwrap();
+        assert_eq!(before, p.tiles);
     }
+}
+
+#[test]
+fn half_grid_respects_each_edge_and_round_trips_in_a_stored_drawer() {
+    use crate::project::{self, cabinet::Action};
+    let mut plan = Layout {
+        width: 105.,
+        depth: 105.,
+        half_edges: [true, false, false, true],
+        half_grid: [true, false],
+        ..Default::default()
+    };
+    let mut planner = Planner::default();
+    let region = plan.regions()[0];
+    assert_eq!(plan.axis_spans(region, 0).count(), 5);
+    assert_eq!(plan.axis_spans(region, 1).count(), 3);
+    assert_eq!(planner.snap(&plan, Section::Main, 0, 2), Some([0, 1]));
+    assert_eq!(planner.snap(&plan, Section::Main, 2, 0), None);
+    planner.choose(&mut plan, Section::Main, 0, 2).unwrap();
+    assert_eq!(plan.regions()[0].rect(&plan.tiles[0]), [0., 21., 21., 42.]);
+    plan.half_grid = [false, true];
+    planner.choose(&mut plan, Section::Main, 2, 0).unwrap();
+    assert_eq!(plan.regions()[0].rect(&plan.tiles[1]), [21., 0., 42., 21.]);
+    let mut h = project::History::default();
+    h.set_layout(plan.clone()).unwrap();
+    h.drawer(Action::Duplicate, "Duplicate").unwrap();
+    assert_eq!(h.project().layout, plan);
+    h.undo();
+    h.drawer(Action::New, "Other").unwrap();
+    assert_eq!(h.project().layout.half_grid, [false; 2]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("half-grid.mwb");
+    project::save(&path, h.project()).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["version"], 26);
+    h.load(project::open(&path).unwrap());
+    h.drawer(Action::Switch, "Drawer 1").unwrap();
+    assert_eq!(h.project().layout, plan);
 }
 
 #[test]
@@ -1214,8 +1296,8 @@ fn hf_planner_size_actions() {
                 (Planner::default(), Layout::for_case(case)),
             );
         h.run();
-        let add = "Add half bin · 1 × 0.5";
-        let resize = "Half bin · 1 × 0.5";
+        let add = "Add two half bins";
+        let resize = "Split into two half bins";
         assert_eq!(h.query_by_label(add).is_some(), case != Case::Large);
         h.get_by_label("Add 1 × 1").click();
         h.run();
@@ -1227,15 +1309,80 @@ fn hf_planner_size_actions() {
         h.get_by_label(resize).click();
         h.run();
         assert_eq!(h.state().1.tiles[0].bin.units(), [1., 0.5]);
+        assert_eq!(h.state().1.tiles.len(), 2);
+        assert_eq!(h.state().1.tiles[1].start(), [1, 2]);
         h.state_mut().0.clear_selection();
         h.run();
         h.get_by_label(add).click();
         h.run();
         let p = &h.state().1;
-        assert_eq!(p.tiles[1].start(), [1, 2]);
-        assert_eq!(p.used_cells(), 1.);
+        assert_eq!(p.tiles.len(), 4);
+        assert_eq!(p.tiles[2].start(), [3, 1]);
+        assert_eq!(p.tiles[3].start(), [3, 2]);
+        assert_eq!(p.used_cells(), 2.);
         p.validate().unwrap();
     }
+}
+
+#[test]
+fn pairs_require_one_empty_cell_and_commit_together() {
+    use crate::project::History;
+    let mut plan = Layout {
+        width: 2.,
+        depth: 1.,
+        ..Layout::for_case(Case::Medium)
+    };
+    let mut tile = Tile::new(0, 0, plan.new_bin(1, 1));
+    tile.bin.set_half_units([2, 1]);
+    let mut other = tile.clone();
+    other.set_start([3, 2]);
+    plan.tiles = vec![tile.clone(), other];
+    plan.validate().unwrap();
+    let before = plan.clone();
+    assert!(plan.add_hf_pair(tile.clone(), None).is_err());
+    assert_eq!(plan, before);
+    let mut planner = Planner {
+        hf_pairs: true,
+        ..Default::default()
+    };
+    planner.choose(&mut plan, Section::Main, 1, 2).unwrap();
+    assert_eq!(plan.tiles.len(), 3);
+    assert_eq!(plan.tiles[2].start(), [1, 2]);
+    plan.tiles.clear();
+    let mut h = History::default();
+    tile.bin.finish.label = crate::bin::Label::Snap;
+    let mut label = crate::labels::Label::sample();
+    label.set_caption("M4");
+    tile.attach(label, None);
+    let error = plan.add_hf_pair(tile.clone(), None).unwrap_err();
+    assert!(error.contains("9 mm"));
+    assert!(plan.tiles.is_empty());
+    tile.bin.hf.as_mut().unwrap().wall = 0.8;
+    plan.add_hf_pair(tile, None).unwrap();
+    assert!(plan.tiles.iter().all(|t| t.labels.is_some()));
+    assert_ne!(plan.tiles[0].labels, plan.tiles[1].labels);
+    plan.validate().unwrap();
+    let jobs = plan.jobs(&[]).unwrap();
+    assert_eq!(
+        jobs.iter()
+            .filter(|j| j.bin().is_some())
+            .map(|j| j.copies())
+            .sum::<u16>(),
+        2
+    );
+    h.set_layout(plan.clone()).unwrap();
+    h.undo();
+    assert!(h.project().layout.tiles.is_empty());
+    h.redo();
+    assert_eq!(h.project().layout, plan);
+    let mut single = plan.tiles[0].clone();
+    single.name = "M4".into();
+    single.bin.set_half_units([2, 2]);
+    plan.tiles = vec![single];
+    plan.split_hf_cell(0, false).unwrap();
+    assert_eq!(plan.tiles[0].name, "M4");
+    assert!(plan.tiles[0].labels.is_some());
+    assert!(plan.tiles[1].labels.is_none() && plan.tiles[1].name.is_empty());
 }
 
 #[test]
@@ -1261,7 +1408,7 @@ fn hf_long_edge_pairs() {
         assert_eq!(p.tiles[1].start(), [1, 2]);
         assert_eq!(p.used_cells(), 1.);
         let mut planner = Planner {
-            half_snap: true,
+            hf_pairs: true,
             ..Default::default()
         };
         for section in [Section::Left, Section::Right] {
@@ -1270,9 +1417,11 @@ fn hf_long_edge_pairs() {
                 assert_eq!(p.tiles.last().unwrap().span(), [2, 2]);
                 continue;
             }
-            for x in 1..=2 {
-                planner.choose(&mut p, section, x, 1).unwrap();
-            }
+            let n = p.tiles.len();
+            planner.choose(&mut p, section, 2, 1).unwrap();
+            assert_eq!(p.tiles.len(), n + 2);
+            assert_eq!(p.tiles[n].start(), [1, 1]);
+            assert_eq!(p.tiles[n + 1].start(), [2, 1]);
             assert_eq!(p.tiles.last().unwrap().span(), [1, 2]);
         }
         p.validate().unwrap();
@@ -1329,11 +1478,11 @@ fn draw_and_move_half_bins_in_both_directions() {
         .build_ui_state(
             |ui, (planner, p)| planner.board(ui, p),
             (
-                Planner {
-                    half_snap: true,
+                Planner::default(),
+                Layout {
+                    half_grid: [true; 2],
                     ..Default::default()
                 },
-                Layout::default(),
             ),
         );
     let mut drag = |a, b| {

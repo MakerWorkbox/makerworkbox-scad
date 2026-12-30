@@ -172,7 +172,7 @@ fn bin_version(
     layout: Option<&Layout>,
     interior: Option<&Layout>,
 ) -> u32 {
-    if layout.is_some_and(|p| !p.reserved_cells.is_empty()) {
+    if layout.into_iter().chain(interior).any(Layout::needs_v26) {
         return 26;
     }
     if layout.into_iter().chain(interior).any(Layout::has_labels) {
@@ -1128,13 +1128,15 @@ mod tests {
     #[test]
     fn sync_drawer_and_plate_preserves_bins_and_settings() {
         let mut h = History::default();
-        let layout = Layout::example();
+        let mut layout = Layout::example();
+        layout.half_grid = [true, false];
         h.set_layout(layout.clone()).unwrap();
         h.layout_from_baseplate().unwrap();
         let synced = &h.project().layout;
         assert_eq!(synced.regions()[0].origin, [14.75, 28.5]);
         assert_eq!(synced.tiles, layout.tiles);
         assert_eq!(synced.height, layout.height);
+        assert_eq!(synced.half_grid, layout.half_grid);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("aligned.mwb");
         save(&path, h.project()).unwrap();

@@ -123,10 +123,12 @@ fn case_interior_controls_edit_and_resize_without_losing_bins() {
     h.run();
     h.get_by_label("Snap label holder").click();
     h.run();
+    h.state_mut().1.half_grid = [true, false];
     h.get_by_label("Fit interior to case").click();
     h.run();
     let plan = &h.state().1;
     assert_eq!(plan.grid(), [6, 5]);
+    assert_eq!(plan.half_grid, [true, false]);
     assert_eq!(plan.tiles.len(), 1);
     assert_eq!(plan.tiles[0].bin.finish.label, crate::bin::Label::Snap);
 }

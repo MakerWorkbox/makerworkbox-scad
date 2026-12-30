@@ -399,7 +399,13 @@ mod tests {
         }
         let plan = Layout::default();
         std::fs::write(&file, "Name,Width,Depth,Quantity\nM4,1.5,1,3\n").unwrap();
+        let mut half = plan.clone();
+        half.half_grid = [true, false];
+        let compact = bins(&file, &half).unwrap();
+        assert_eq!(compact.half_grid, half.half_grid);
+        assert_eq!(compact.tiles[1].start(), [4, 1]);
         let placed = bins(&file, &plan).unwrap();
+        assert_eq!(placed.tiles[1].start(), [5, 1]);
         assert_eq!(placed.tiles.len(), 3);
         save_bins(&file, &placed).unwrap();
         assert_eq!(bins(&file, &plan).unwrap(), placed);
