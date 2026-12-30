@@ -35,7 +35,36 @@ pub struct Files {
     recovery: recovery::Recovery,
     current: Option<(PathBuf, Stamp)>,
 }
+#[test]
+fn failed_render_stops_a_waiting_file_command() {
+    for action in [
+        Action::Save(false),
+        Action::New,
+        Action::Open,
+        Action::Close,
+    ] {
+        let mut files = Files {
+            pending: Some(action),
+            ..Default::default()
+        };
+        assert!(
+            files
+                .queue_failure("Render failed.".into())
+                .contains("canceled")
+        );
+        assert!(files.pending.is_none());
+    }
+}
+
 impl Files {
+    pub(crate) fn queue_failure(&mut self, message: String) -> String {
+        if matches!(self.pending, None | Some(Action::Undo | Action::Redo)) {
+            return message;
+        }
+        self.pending = None;
+        format!("{message} The file command was canceled. Check the queue and try again.")
+    }
+
     pub(crate) fn start_transfer(&mut self) {
         self.transfer = Some(Default::default());
     }
@@ -280,6 +309,7 @@ impl Desktop {
                                     "../models/bins/gridclick/gridfinity-rebuilt-openscad/LICENSE"
                                 ),
                             ),
+                            ("AGPL", include_str!("../../LICENSE")),
                             ("GPL", include_str!("../models/GPL-3.0.txt")),
                             ("LGPL", include_str!("../models/LGPL-3.0.txt")),
                             ("Editor and libraries", include_str!("../licenses.txt")),
@@ -496,7 +526,22 @@ impl Desktop {
         }
         if let Some(action) = self.files.pending.take() {
             if self.queue_pending() && !matches!(action, Action::Undo | Action::Redo) {
-                self.files.error = Some("A part is rendering for the queue. Wait for it to finish or cancel the render in Builder, then try again.".into());
+                let response =
+                    egui::Modal::new(egui::Id::unique("pending-queue")).show(ctx, |ui| {
+                        ui.set_max_width(400.);
+                        ui.label("Waiting for queued parts to finish rendering before continuing.");
+                        ui.horizontal(|ui| {
+                            if ui.button("Cancel queue requests and continue").clicked() {
+                                self.cancel_queue_requests();
+                            }
+                            if ui.button("Go back").clicked() {
+                                ui.close();
+                            }
+                        });
+                    });
+                if !response.should_close() {
+                    self.files.pending = Some(action);
+                }
             } else if matches!(
                 action,
                 Action::Open

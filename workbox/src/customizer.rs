@@ -128,22 +128,34 @@ impl Design {
     pub(crate) fn leave_builder(&mut self) {
         self.replacing = None;
     }
-    fn advance(&mut self, ui: &Ui, frame: &eframe::Frame, history: &mut project::History) {
+    // A finished request can also mean failure. A waiting file command
+    // must resume only after a successful add or explicit cancellation.
+    fn advance(
+        &mut self,
+        ui: &Ui,
+        frame: &eframe::Frame,
+        history: &mut project::History,
+    ) -> Option<String> {
         self.update(ui, frame);
-        if self.queue_requested && (self.ready() || self.error.is_some()) {
-            self.queue_requested = false;
-            if self.error.is_none() {
-                let update = self.replacing.is_some();
-                self.file_error = self.queue_part(history).err();
-                if self.file_error.is_none() {
-                    if update {
-                        shell::navigate(ui.ctx(), Tab::Queue);
-                    } else {
-                        shell::navigation::queued(ui.ctx());
-                    }
+        if !self.queue_requested || (!self.ready() && self.error.is_none()) {
+            return None;
+        }
+        self.queue_requested = false;
+        if self.error.is_none() {
+            let update = self.replacing.is_some();
+            self.file_error = self.queue_part(history).err();
+            if self.file_error.is_none() {
+                if update {
+                    shell::navigate(ui.ctx(), Tab::Queue);
+                } else {
+                    shell::navigation::queued(ui.ctx());
                 }
             }
         }
+        self.error
+            .as_ref()
+            .or(self.file_error.as_ref())
+            .map(|e| format!("Couldn't queue {}. {e}", self.doc.entry()))
     }
     fn new(ctx: &egui::Context, doc: Document, values: Overrides) -> Self {
         Self {
@@ -503,26 +515,28 @@ impl Desktop {
     pub(crate) fn queue_pending(&self) -> bool {
         self.custom.as_ref().is_some_and(|d| d.queue_requested) || !self.source.finishing.is_empty()
     }
+    pub(crate) fn cancel_queue_requests(&mut self) {
+        if let Some(d) = self.custom.as_mut().filter(|d| d.queue_requested) {
+            d.schedule(false);
+        }
+        for pending in &mut self.source.finishing {
+            pending.invalidate();
+        }
+        self.source.finishing.clear();
+    }
     pub(crate) fn finish_prints(&mut self, ui: &Ui, frame: &eframe::Frame) {
+        let mut advance = |d: &mut Design| {
+            if let Some(error) = d.advance(ui, frame, &mut self.history) {
+                self.source.flow.notice = Some(self.files.queue_failure(error));
+            }
+        };
         if !matches!(self.tab, Tab::Gallery | Tab::Document)
             && let Some(d) = self.custom.as_mut().filter(|d| d.queue_requested)
         {
-            d.advance(ui, frame, &mut self.history);
-            if !d.queue_requested
-                && let Some(error) = d.error.as_ref().or(d.file_error.as_ref())
-            {
-                self.source.flow.notice =
-                    Some(format!("Couldn't queue {}. {error}", d.doc.entry()));
-            }
+            advance(d);
         }
         self.source.finishing.retain_mut(|d| {
-            d.advance(ui, frame, &mut self.history);
-            if !d.queue_requested
-                && let Some(error) = d.error.as_ref().or(d.file_error.as_ref())
-            {
-                self.source.flow.notice =
-                    Some(format!("Couldn't queue {}. {error}", d.doc.entry()));
-            }
+            advance(d);
             d.queue_requested
         });
     }
@@ -557,7 +571,7 @@ impl Desktop {
             .iter()
             .find(|m| m.id == active.id);
         if model != Some(active) && self.custom.as_ref().is_some_and(|d| d.queue_requested) {
-            self.source.flow.notice = Some(QUEUE_CHANGED.into());
+            self.source.flow.notice = Some(self.files.queue_failure(QUEUE_CHANGED.into()));
         }
         let Some(model) = model else {
             self.custom = None;
@@ -916,7 +930,7 @@ impl Desktop {
         if remove && let Some(model) = &d.project_model {
             self.history.remove_model(&model.id);
             if d.queue_requested {
-                self.source.flow.notice = Some(QUEUE_CHANGED.into());
+                self.source.flow.notice = Some(self.files.queue_failure(QUEUE_CHANGED.into()));
             }
             self.custom = None;
             self.tab = Tab::Home;
@@ -961,7 +975,10 @@ impl Desktop {
         {
             d.file_error = Some(e);
         }
-        d.advance(ui, frame, &mut self.history);
+        if let Some(error) = d.advance(ui, frame, &mut self.history) {
+            self.source.flow.notice = Some(self.files.queue_failure(error));
+            ui.ctx().request_repaint();
+        }
         canvas.show(ui, |ui| {
             if self.tab == Tab::Document
                 && let Some(e) = &self.error
