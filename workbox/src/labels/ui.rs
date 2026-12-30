@@ -64,7 +64,7 @@ pub struct Workbench {
     page: usize,
     requested_page: usize,
     size: [f64; 3],
-    shown: Option<Scope>,
+    shown: Option<(Scope, usize, bool)>,
     request: Option<(Vec<Job>, Bed, Scope)>,
     generation: u64,
     worker: Option<Preview>,
@@ -855,12 +855,16 @@ impl Workbench {
                     let size = bounds.size();
                     let fitted = self.scope == Scope::Current
                         && p.labels.get(self.selected).is_some_and(Label::is_case);
-                    let fit = self.shown != Some(self.scope)
-                        || self.scope != Scope::Current
-                        || size[..2]
-                            .iter()
-                            .zip(self.size)
-                            .any(|(a, b)| (a - b).abs() > 0.01);
+                    let target = (
+                        self.scope,
+                        if self.scope == Scope::Current {
+                            self.selected
+                        } else {
+                            0
+                        },
+                        fitted,
+                    );
+                    let fit = self.shown != Some(target);
                     self.view
                         .replace(frame.wgpu_render_state().ok_or("GPU unavailable.")?, mesh)?;
                     if fit {
@@ -870,7 +874,7 @@ impl Workbench {
                             self.view.fit();
                         }
                     }
-                    self.shown = Some(self.scope);
+                    self.shown = Some(target);
                     self.size = size;
                     self.packed = Some(batch);
                     Ok(())

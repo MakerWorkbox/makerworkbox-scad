@@ -320,6 +320,10 @@ impl Desktop {
             }
             if let Some(e) = &self.plates.failure {
                 ui.colored_label(ui.visuals().error_fg_color, e);
+                if self.plates.view.has_model() {
+                    ui.small("Previous preview");
+                    self.editor.previous_view(ui, &mut self.plates.view);
+                }
             } else {
                 crate::shell::model_preview(
                     ui,

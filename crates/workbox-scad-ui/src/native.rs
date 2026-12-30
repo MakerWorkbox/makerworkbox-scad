@@ -253,6 +253,7 @@ pub struct Workbench {
     libraries: libraries::Browser,
     workspace: Workspace,
     view: SolidView,
+    displayed_document: Option<u64>,
     current: Option<Model>,
     error: Option<String>,
     file_error: Option<String>,
@@ -299,6 +300,7 @@ impl Workbench {
             libraries: Default::default(),
             workspace: Workspace::scratch(text),
             view,
+            displayed_document: None,
             current: None,
             error: None,
             file_error: None,
@@ -359,9 +361,13 @@ impl Workbench {
         self.prefs.follow = None;
         self.file_error = None;
         self.disk_error = None;
-        let options = *self.view.options();
-        self.view = Default::default();
-        *self.view.options() = options;
+        if self.displayed_document != Some(self.model_target().0) {
+            let options = *self.view.options();
+            self.view = Default::default();
+            *self.view.options() = options;
+            self.displayed_document = None;
+        }
+        self.print.invalidate(&mut self.view);
         self.print = Default::default();
         self.controls.reset();
         self.schedule(Duration::ZERO);
@@ -404,8 +410,13 @@ impl Workbench {
         if self.workspace.docs.iter().any(|d| d.path.is_some()) {
             if Instant::now() >= self.next_check {
                 self.next_check = Instant::now() + Duration::from_secs(1);
+                // Refresh reloads the existing paths and assigns fresh editor IDs.
+                let displayed = self.displayed_document == Some(self.model_target().0);
                 let (changed, error) = self.workspace.refresh();
                 if changed {
+                    if displayed {
+                        self.displayed_document = Some(self.model_target().0);
+                    }
                     self.reset();
                 }
                 self.disk_error = error;
@@ -459,7 +470,9 @@ impl Workbench {
                     self.file_error = write(&path, &data, None).err();
                 }
                 self.view.replace_model(gpu, model.geometry.clone())?;
-                self.view.set_fixed_frame(controls::uses_time(self.workspace.target().editor.source()));
+                // Only initial display and explicit camera actions should frame the model.
+                self.view.set_fixed_frame(true);
+                self.displayed_document = Some(self.model_target().0);
                 Ok(model)
             }) {
                 Ok(mut model) => {

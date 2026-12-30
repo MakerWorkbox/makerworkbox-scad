@@ -171,8 +171,10 @@ pub fn model_preview(
     current: bool,
 ) {
     let rect = ui.available_rect_before_wrap();
-    editor.show_model_view(ui, view);
-    if !current {
+    if current {
+        editor.show_model_view(ui, view);
+    } else {
+        editor.previous_view(ui, view);
         let pos = rect.left_top() + egui::vec2(12., 12.);
         let paint = ui.painter();
         let text = paint.layout_no_wrap(

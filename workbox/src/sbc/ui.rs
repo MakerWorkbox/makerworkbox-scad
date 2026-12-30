@@ -299,6 +299,9 @@ impl Desktop {
                         ui.ctx().request_repaint();
                     }
                 });
+            } else if self.sbc.failure.is_some() && self.sbc.view.has_model() {
+                ui.small("Previous preview");
+                self.editor.previous_view(ui, &mut self.sbc.view);
             } else if self.sbc.failure.is_none() {
                 let ready = self.sbc.ready();
                 shell::model_preview(ui, &mut self.editor, &mut self.sbc.view, ready);

@@ -720,6 +720,27 @@ impl Workbench {
                     self.inspect_face(hit);
                     ui.ctx().request_repaint();
                 }
+            } else if self.workspace.runnable() && self.displayed_document == Some(self.model_target().0) {
+                // Keep camera navigation, but never pick, edit or export outdated geometry.
+                let area = ui.available_rect_before_wrap();
+                self.view.interact(ui, false);
+                let message = if self.error.is_some() {
+                    "Previous preview · Check source"
+                } else if self.controls.running {
+                    "Updating preview…"
+                } else {
+                    "Previous preview · F5 to update"
+                };
+                let ink = ui.visuals().text_color();
+                let text = ui.painter().layout_no_wrap(message.into(), egui::TextStyle::Small.resolve(ui.style()), ink);
+                let pos = area.min + egui::vec2(10., 8.);
+                let painter = ui.painter_at(area);
+                painter.rect_filled(
+                    egui::Rect::from_min_size(pos, text.size()).expand(4.),
+                    3.,
+                    ui.visuals().panel_fill,
+                );
+                painter.galley(pos, text, ink);
             } else {
                 ui.centered_and_justified(|ui| {
                     ui.label(if self.error.is_some() {

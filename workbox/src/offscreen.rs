@@ -136,6 +136,53 @@ pub(super) fn capture(
         shell::navigate(&h.ctx, Tab::Scad);
         h.run_steps(6);
     }
+    // Keep the previous model on screen while the new preview is unavailable.
+    h.state_mut()
+        .editor
+        .set_source(include_str!("../../app/examples/files/parts-box.scad").into());
+    for _ in 0..160 {
+        h.step();
+        if h.state().editor.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    h.run_steps(3);
+    let original = h.state().editor.solid_size().unwrap();
+    // Sample the floor grid above the lid in the fixed 1280 x 900 fixture.
+    let grid =
+        |image: &image::RgbaImage| image::imageops::crop_imm(image, 620, 255, 160, 80).to_image();
+    let previous = grid(&frame(&gpu, &h.ctx, h.output()));
+    h.get_by_label("Home");
+    for width in [66., 72.] {
+        h.state_mut()
+            .editor
+            .preview_parameters(
+                &[("width".into(), customizer_runtime::Literal::Number(width))].into(),
+            )
+            .unwrap();
+        assert!(h.state().editor.solid_size().is_none());
+        h.step();
+        frame(&gpu, &h.ctx, h.output())
+            .save(root.join("scad-updating.png"))
+            .unwrap();
+        h.get_by_label("Home");
+    }
+    for _ in 0..160 {
+        h.step();
+        if h.state().editor.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(h.state().editor.solid_size().unwrap()[0] > original[0]);
+    h.run_steps(2);
+    let updated = frame(&gpu, &h.ctx, h.output());
+    updated.save(root.join("scad-updated.png")).unwrap();
+    assert!(
+        grid(&updated) == previous,
+        "Width edit moved the camera or grid"
+    );
     // Plain switching never imports a model. Explicit Build, edit, queue and return use one part.
     h.state_mut()
         .editor

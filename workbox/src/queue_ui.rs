@@ -406,24 +406,22 @@ impl Desktop {
                 let q = &mut self.batch;
                 if let Some(message) = &q.failure {
                     ui.colored_label(ui.visuals().error_fg_color, message);
-                } else if q.mesh.is_none() {
+                } else if q.mesh.is_none() && !q.view.has_model() {
                     ui.label("Building plates…");
                 }
                 if let Some(message) = &q.saved {
                     ui.small(message);
                 }
-                let Some(count) = q.packed.as_ref().map(|b| b.count()) else {
-                    return;
-                };
+                let count = q.packed.as_ref().map(|b| b.count());
                 let mut page = q.page;
 
                 ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(page > 0, Button::new("Previous")).clicked() {
+                    if ui.add_enabled(count.is_some() && page > 0, Button::new("Previous")).clicked() {
                         page -= 1;
                     }
-                    ui.strong(format!("Plate {} of {}", q.page + 1, count));
+                    ui.strong(count.map_or_else(|| if q.failure.is_some() {"Previous preview".to_owned()}else{"Updating plates…".to_owned()}, |n| format!("Plate {} of {}", q.page + 1, n)));
                     if ui
-                        .add_enabled(page + 1 < count, Button::new("Next"))
+                        .add_enabled(count.is_some_and(|n| page + 1 < n), Button::new("Next"))
                         .clicked()
                     {
                         page += 1;
@@ -433,8 +431,12 @@ impl Desktop {
                     }
 
                 });
-                if q.mesh.is_some() {
-                    self.editor.show_model_view(ui, &mut q.view);
+                if q.view.has_model() {
+                    if q.mesh.is_some() {
+                        self.editor.show_model_view(ui, &mut q.view);
+                    } else {
+                        self.editor.previous_view(ui, &mut q.view);
+                    }
                 }
                 if page != q.page {
                     q.page = page;

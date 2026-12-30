@@ -202,9 +202,7 @@ impl Accessories {
                         frame.wgpu_render_state().ok_or("GPU unavailable.")?,
                         g.clone(),
                     )?;
-                    if self.shown.is_none_or(|old| {
-                        old.part != self.design.part || old.width != self.design.width
-                    }) {
+                    if self.shown.is_none_or(|old| old.part != self.design.part) {
                         self.view.fit();
                     }
                     self.shown = Some(self.design);
@@ -234,6 +232,10 @@ impl Accessories {
             }
             if let Some(err) = &self.failure {
                 ui.colored_label(ui.visuals().error_fg_color, err);
+                if self.view.has_model() {
+                    ui.small("Previous preview");
+                    editor.previous_view(ui, &mut self.view);
+                }
                 return;
             }
             if self.shown.is_none() {

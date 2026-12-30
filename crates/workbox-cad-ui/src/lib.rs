@@ -227,6 +227,11 @@ impl SolidView {
         camera.zoom_at((pending - self.pending_log_zoom).exp(), self.zoom_anchor);
         self.pending_log_zoom != 0.0
     }
+    /// The last successful upload can still be displayed while its replacement renders.
+    pub fn has_model(&self) -> bool {
+        self.surface.is_some()
+    }
+
     /// Keep SCAD's original solid or planar dimensions when uploading the display mesh.
     pub fn replace_model(&mut self, gpu: &RenderState, geometry: Arc<Geometry>) -> Result<(), &'static str> {
         let summary = readout::summary(&geometry);

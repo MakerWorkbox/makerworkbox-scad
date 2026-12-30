@@ -275,18 +275,27 @@ impl Workbench {
     }
     /// Share appearance and compass changes while each workspace keeps its own camera.
     pub fn show_model_view(&mut self, ui: &mut Ui, view: &mut SolidView) {
-        self.host_view(ui, view, false);
+        self.host_view(ui, view, false, true);
+    }
+    pub fn previous_view(&mut self, ui: &mut Ui, view: &mut SolidView) {
+        self.host_view(ui, view, false, false);
     }
     pub fn pick_model_view(&mut self, ui: &mut Ui, view: &mut SolidView) -> Option<workbox_cad_ui::SurfaceHit> {
-        self.host_view(ui, view, true)
+        self.host_view(ui, view, true, false)
     }
-    fn host_view(&mut self, ui: &mut Ui, view: &mut SolidView, pick: bool) -> Option<workbox_cad_ui::SurfaceHit> {
+    fn host_view(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut SolidView,
+        pick: bool,
+        measure: bool,
+    ) -> Option<workbox_cad_ui::SurfaceHit> {
         let appearance = *self.view.options();
         *view.options() = appearance;
         let hit = if pick {
             view.inspect(ui, false, true)
         } else {
-            view.show(ui);
+            view.interact(ui, measure);
             None
         };
         if *view.options() != appearance {
