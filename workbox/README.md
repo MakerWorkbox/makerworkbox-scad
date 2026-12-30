@@ -1,6 +1,8 @@
 # Maker Workbox Desktop preview
 
-Maker Workbox Desktop opens in **Builder**. Select **Gridfinity bins** or **HF bins** to start a bin. Each project keeps a separate design and matching label for each system. The **SBC cases** card opens a local enclosure designer. Change the dimensions, dividers, or mounting features. Drag to orbit, right-drag to pan, scroll to zoom, and select two points to measure the distance.
+Maker Workbox Desktop opens in **Builder**. Start with a SCAD file, a model from GitHub or a built-in part. Use **SCAD** to edit source files, **Planner** to arrange bins, and **Export** to review queued copies of parts in the project.
+
+Select **Gridfinity bins** or **HF bins** to start a bin. Each project keeps a separate design and matching label for each system. The **SBC cases** card opens a local enclosure designer. Change the dimensions, dividers, or mounting features. Drag to orbit, right-drag to pan, scroll to zoom, and select two points to measure the distance.
 
 Use the compass in the upper-right corner of a 3D view. Drag the disc to orbit or select an axis tip to face that side. **Home** restores the default angle and fits the model. **Reverse view** turns around the model or switches between top and bottom. **Ground grid** toggles the grid. Select the cube for **View options** to change projection, shading, axes, or direction. Select **Fit to view** to recenter without changing direction.
 
@@ -12,9 +14,9 @@ In **Cases**, select **Stacking tool case** for a solid stacking lid and bin ret
 
 ## Use a desktop model library
 
-In the Customizer **Model** tab, choose **Open > Models folder**. Put your top-level `.scad` files there. Keep any relative dependencies in subfolders. Return to **Model** and select a file under **My models**. Choose **Open > Refresh models** to rescan the folder.
+In the **Builder** model library, choose **Open > Models folder**. Put your top-level `.scad` files there. Keep any relative dependencies in subfolders. Return to **Builder** and select a file under **My models**. Choose **Open > Refresh models** to rescan the folder.
 
-On Windows the folder is `%LOCALAPPDATA%\MakerWorkbox\Models`. All desktop projects for your Windows account share it. Files stay on this computer. Selecting a model loads it into the Customizer. Saving a design leaves the source file unchanged.
+On Windows the folder is `%LOCALAPPDATA%\MakerWorkbox\Models`. All desktop projects for your Windows account share it. Files stay on this computer. Selecting a model opens it in Builder. Saving a design leaves the source file unchanged.
 
 ## Work with projects
 
@@ -44,7 +46,15 @@ For HF medium organizers, choose **Half bin · 1 × 0.5** in the bin designer or
 
 To make one open HF bin across sections, choose **Planner > Layout > Draw custom bin**. Click adjoining cells in the picker or on the layout. Click a cell again to remove it. For example, select all four cells in a front corner and the three directly behind them. Choose **Create bin**. To change the footprint, select the bin and choose **Edit footprint**. Custom bins use whole cells, standard walls and one compartment.
 
-Desktop reads project versions 1 through 22 and saves the version required by the project contents. Custom HF footprints require version 22. Half-depth HF bins require version 21. Named or multiple drawers require version 20. Individual bin labels require version 19. Side shelves, front HF shelves and repeated Gridfinity snap slots require version 18. Half-size bins, half-cell placements and tool pockets require version 17. Explicit part-to-stock assignments require version 16. Projects with both cut plans, an SBC enclosure, a second bin system, an inline bin label, reserved edges, or a custom grid origin require version 15. The label library uses version 10. Editing a socket, negative volume, or spacer adds accessory settings and uses version 11.
+Desktop reads project versions 1 through 26 and saves the version required by the project contents. Use **Save as** to keep a copy for older builds. Blocked drawer cells require version 26. SCAD parts and linked queue items require version 25. Placed bin labels require version 24. HF walls thinner than 1 mm and custom floors require version 23. Custom HF footprints require version 22. Half-depth HF bins require version 21. Named or multiple drawers require version 20. Individual bin labels require version 19. Side shelves, front HF shelves and repeated Gridfinity snap slots require version 18. Half-size bins, half-cell placements and tool pockets require version 17. Explicit part-to-stock assignments require version 16. Projects with both cut plans, an SBC enclosure, a second bin system, an inline bin label, reserved edges, or a custom grid origin require version 15. The label library uses version 10. Editing a socket, negative volume, or spacer adds accessory settings and uses version 11.
+
+## Leave space for drawer hardware
+
+1. In **Planner**, choose **Gridfinity drawer** and set the inside dimensions.
+2. On the **Layout** tab, select **Block cells**. Select empty whole cells to block them. Select a crossed cell again to unblock it. Press Esc when done.
+3. Check the layout in **Split**. Crosses mark the same cells in the plan and the 3D view. Half-cell bins also stay clear of blocked cells.
+
+Each drawer keeps its own blocked cells. Clear them before fitting the grid to bins, switching systems, using a baseplate or building a case. Blocking a cell changes bin placement only. It doesn't cut a hole in a baseplate.
 
 ## Place bin labels
 
@@ -74,16 +84,21 @@ In **Gridfinity bins > Dimensions** or **Planner > Place a bin**, select **0.5 �
 
 ## Customize SCAD models
 
-Use `--bins` to start in the bin designer. Choose **Builder**, **Planner**, or **SCAD** to work on the same project. Select **Export** to review the print queue.
+1. In **Builder**, select **Open > SCAD file** to customize a local file. To work on the source first, choose **New SCAD file** or **Open SCAD file**.
+2. In **SCAD**, choose **Build model**. Builder uses the pinned file or, if none is pinned, the active file. It includes unsaved edits, reachable dependencies and the current parameter values. Files without parameters also work.
+3. In **Builder**, change the parameters to update the preview. Choose **Edit SCAD** to apply the values to the matching source or open an editable copy. If you change the source, choose **Build model** again. Review the changes before replacing a part or adding another one.
+4. Save the project in **Builder** to keep the model files and settings together. Reopen the project to work offline. Choose **Models** to switch parts. Changing tabs alone leaves the parts unchanged.
+5. Select **Add to queue**. Open **Export** to set quantities and check the plates. After editing a part, select **Review update** and compare the sizes. Select **Update queued copy** to keep the quantity and replace the shape. Removing the source part leaves its queued copies printable.
 
-Open a script with parameters in **SCAD Editor**. In **SCAD models > Model**, select it under **Your SCAD models**. The app takes a snapshot of the open source files and their parameter values. Save any edited sources before saving a design. For an untitled script, save the script and select it again.
+### Import a public GitHub model
 
-1. On **Model**, choose a built-in model, select **Open project** for a `.mwb` file, or select **Open SCAD**. Keep dependencies in the file's directory or its subdirectories. To load a public GitHub file instead, press **Y** on its GitHub page, paste the permanent link, and select **Load from GitHub**. The pilot requires a full commit ID.
-2. Select **Controls** to edit the parameters. The preview updates automatically. Select **Render**, then **Export** to save a solid as 3MF or STL, or a drawing as SVG.
-3. Select **File > Save design as** to save a `.mwdesign` file. It records the parameters and file fingerprints. Keep the source files separately.
-4. Select **Model**. Select **Open design** and reconnect the original source folder. For a GitHub design, choose whether to download the pinned files again or select a local checkout at that revision.
+In **Builder**, select **GitHub** and paste a link to a public `.scad` file. For a branch or tag, select **Find commit**. Check the file and commit, then select **Import**. For branch names that include a slash, press **Y** on the GitHub file page and copy the permanent link.
 
-This pilot keeps one SCAD design open alongside the suite project. It supports literal file references. Dynamic paths and nested repositories may require a prepared local folder. The built-in generators still use the existing project format.
+Keep relative dependencies with the model. Builder follows literal file references. For dynamic paths, nested repositories or missing libraries, prepare the files locally and open the folder in **SCAD**. Builder reports a dependency cycle if two files import each other.
+
+### Save settings separately
+
+Choose **Model > Save design as** for a `.mwdesign` file. It stores parameter values and file fingerprints. Keep the source files separately. To reconnect the files, choose **Open > Saved design** in the model library. For a GitHub design, use the pinned revision or a matching local checkout.
 
 ## Design a label with a bin or case
 
@@ -143,12 +158,12 @@ Select **Print both** to save a single HTML report with stock quantities, diagra
 ## Prepare a print queue
 
 1. Select **Add to queue** to capture the current bin design. Later edits leave the queued copy unchanged. Adding an identical design increases its quantity.
-2. Open **Print queue** and set the number of copies. A batch can contain up to 576 bins. Select a printer or use the default 330 × 320 × 325 mm build volume.
+2. Open **Export** and set the number of copies. A batch can contain up to 576 bins. Select a printer or use the default 330 × 320 × 325 mm build volume.
 3. Review each plate with **Previous** and **Next**. The queue reserves 4 mm between bins and 5 mm at each edge. The X2D preset reserves 25.5 mm on the left.
 4. Select **Export > 3MF · All plates** for a project of up to 36 plates with separate bin instances and a generic PLA profile. Select **Export > 3MF · Current plate** to preserve part and material assignments on one plate. Use **Export > ZIP · Separate files** for individual designs and a copy list, even if the bins exceed the usable bed. Check the printer, filament, orientation, placement, and clearances in your slicer. OrcaSlicer can recenter the group on each plate.
 5. Select **Save as** to keep the current bin, printer, and queue together. The app recalculates placement when you reopen the project.
 
-Select the workspace icon below the title bar to switch tools. The toolbar changes with your selection. Your work stays open when you switch. Use the gear in the title bar to open **Settings**. Under **Appearance**, choose **System**, **Light**, or **Dark**.
+Select **Builder**, **Planner**, or **SCAD** to change tools. With a workbench tab focused, use Left and Right to switch tabs. Home and End open the first and last tabs. Use the gear in the title bar to open **Settings**. Under **Appearance**, choose **System**, **Light**, or **Dark**.
 
 Choose **SCAD** or launch with `--scad`. The File menu now acts on SCAD files. For standalone SCAD, run `cargo run --locked -p makerworkbox-scad-native` from the SCAD checkout. Pass a project folder or a script after `--` to open it directly. The standalone app keeps its own preferences and recent projects.
 
