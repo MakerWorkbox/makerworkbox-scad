@@ -14,6 +14,8 @@ pub(crate) struct Model {
     pub id: String,
     pub entry: String,
     pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub based_on: Option<String>,
     files: Arc<BTreeMap<String, String>>,
     settings: String,
     #[serde(skip)]
@@ -55,6 +57,7 @@ impl Model {
             id: uuid::Uuid::new_v4().to_string(),
             entry: doc.entry().into(),
             origin,
+            based_on: None,
             files: Arc::new(doc.lock().files.clone()),
             content: Arc::new(content),
             settings: doc.save(values)?,
@@ -66,7 +69,25 @@ impl Model {
             ..self.clone()
         })
     }
+    pub fn matches(&self, doc: &Document) -> bool {
+        self.entry == doc.entry() && *self.files == doc.lock().files
+    }
+
+    pub fn revision(&self) -> String {
+        // The deterministic saved settings include every file digest, the engine, schema and overrides.
+        customizer_runtime::digest(self.settings.as_bytes())
+    }
+
     pub fn open(&self) -> Result<(Document, Overrides), String> {
+        self.read(false)
+    }
+
+    pub fn upgrade(&self) -> Result<Self, String> {
+        let (doc, values) = self.read(true)?;
+        self.with_values(&doc, &values)
+    }
+
+    fn read(&self, upgrade: bool) -> Result<(Document, Overrides), String> {
         let files = self
             .files
             .iter()
@@ -81,7 +102,11 @@ impl Model {
                     .map_err(|_| format!("Invalid model asset: {name}"))
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
-        let (doc, values) = Document::reopen_files(files, &self.settings)?;
+        let (doc, values) = if upgrade {
+            Document::upgrade_engine(files, &self.settings)?
+        } else {
+            Document::reopen_files(files, &self.settings)?
+        };
         if doc.entry() != self.entry || *self.files != doc.lock().files {
             return Err("The model entry or dependency list changed.".into());
         }
@@ -104,6 +129,11 @@ pub(super) fn validate(models: &[Model]) -> Result<(), String> {
         {
             return Err("The model's source link does not match its entry.".into());
         }
+        if let Some(url) = &model.based_on
+            && !crate::customizer::valid_attribution(url)
+        {
+            return Err("Invalid SCAD attribution link.".into());
+        }
         if model.files.len() > 500 {
             return Err("A model exceeds 500 files.".into());
         }
@@ -112,6 +142,27 @@ pub(super) fn validate(models: &[Model]) -> Result<(), String> {
 }
 
 impl History {
+    pub(crate) fn replace_model(
+        &mut self,
+        before: &Model,
+        mut next: Model,
+    ) -> Result<Model, String> {
+        let mut project = self.current.clone();
+        let target = project
+            .models
+            .iter_mut()
+            .find(|m| *m == before)
+            .ok_or("This part changed. Open it again before replacing it.")?;
+        next.id.clone_from(&before.id);
+        if *target == next {
+            return Ok(target.clone());
+        }
+        *target = next.clone();
+        super::encode(&project)?;
+        self.commit(project);
+        Ok(next)
+    }
+
     pub(crate) fn remove_model(&mut self, id: &str) {
         let mut next = self.current.clone();
         next.models.retain(|m| m.id != id);

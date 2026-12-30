@@ -445,12 +445,19 @@ impl eframe::App for Desktop {
         if let Some(next) = shell::switch(ui.ctx()) {
             self.tab = next;
         }
+        self.workflow(ui.ctx());
         if self.batch.saving.is_some() {
             self.tab = Tab::Queue;
         } else if self.editor.project_busy() {
             self.tab = Tab::Scad;
         }
         if old_tab != self.tab {
+            if matches!(old_tab, Tab::Gallery | Tab::Document)
+                && !matches!(self.tab, Tab::Gallery | Tab::Document)
+                && let Some(d) = &mut self.custom
+            {
+                d.leave_builder();
+            }
             self.source.cancel();
             let ctx = ui.ctx();
             if ctx
@@ -470,6 +477,7 @@ impl eframe::App for Desktop {
         {
             session.disconnect();
         }
+        shell::navigation::caption(ui.ctx(), self.project_caption());
         shell::navigation::update(
             ui.ctx(),
             self.tab,
@@ -1690,6 +1698,10 @@ difference() {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("mwb"))
             {
                 desktop.files.pending = Some(Action::Path(PathBuf::from(arg)));
+            }
+            if let [arg] = flags.as_slice()
+                && std::path::Path::new(arg).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("scad")) {
+                desktop.error = desktop.open_editor_file(std::path::Path::new(arg)).err();
             }
             Ok(desktop)
         }

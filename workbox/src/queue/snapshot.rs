@@ -9,6 +9,8 @@ pub const MAX_BYTES: usize = 48 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelLink>,
     pub name: String,
     pub source: u64,
     pub version: u64,
@@ -19,9 +21,17 @@ pub struct Snapshot {
     #[serde(skip)]
     pieces: Arc<std::sync::OnceLock<(usize, bool)>>,
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelLink {
+    pub id: String,
+    pub revision: String,
+}
+
 impl PartialEq for Snapshot {
     fn eq(&self, other: &Self) -> bool {
-        self.source == other.source
+        self.model == other.model
+            && self.source == other.source
             && self.version == other.version
             && self.name == other.name
             && (Arc::ptr_eq(&self.geometry, &other.geometry) || self.geometry == other.geometry)
@@ -46,6 +56,7 @@ impl Snapshot {
             .take(100)
             .collect::<String>();
         Ok(Self {
+            model: None,
             name: if name.trim().is_empty() {
                 "Untitled".into()
             } else {
@@ -57,6 +68,15 @@ impl Snapshot {
             size: Default::default(),
             pieces: Default::default(),
         })
+    }
+    pub fn link(&mut self, model: &crate::project::models::Model) {
+        self.model = Some(ModelLink {
+            id: model.id.clone(),
+            revision: model.revision(),
+        });
+        // Old editor stamps only describe a live session.
+        self.source = 0;
+        self.version = 0;
     }
     pub fn solid(&self) -> Arc<Geometry> {
         self.geometry.clone()

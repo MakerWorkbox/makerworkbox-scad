@@ -267,7 +267,12 @@ pub fn open(path: &Path) -> Result<Project, String> {
         project.interior.as_ref(),
     );
     project.cabinet.validate()?;
-    let required_bin_version = if project.models.is_empty() {
+    let required_bin_version = if project.models.is_empty()
+        && !project
+            .jobs
+            .iter()
+            .any(|j| matches!(j, Job::Scad {scad, ..} if scad.model.is_some()))
+    {
         project.cabinet.version(required_bin_version)
     } else {
         25
@@ -436,7 +441,12 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, String> {
         project.interior.as_ref(),
     );
     project.cabinet.validate()?;
-    let required_bin_version = if project.models.is_empty() {
+    let required_bin_version = if project.models.is_empty()
+        && !project
+            .jobs
+            .iter()
+            .any(|j| matches!(j, Job::Scad {scad, ..} if scad.model.is_some()))
+    {
         project.cabinet.version(required_bin_version)
     } else {
         25
@@ -725,10 +735,14 @@ impl History {
     }
     pub fn set_jobs(&mut self, jobs: Vec<Job>) -> Result<(), String> {
         queue::validate(&jobs)?;
-        self.commit(Project {
+        let next = Project {
             jobs,
             ..self.current.clone()
-        });
+        };
+        if !next.models.is_empty() && next.jobs.len() >= self.current.jobs.len() {
+            encode(&next)?;
+        }
+        self.commit(next);
         Ok(())
     }
     pub fn set_interior(&mut self, plan: Layout) -> Result<(), String> {

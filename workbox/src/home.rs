@@ -216,7 +216,28 @@ impl Desktop {
                 );
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(egui::RichText::new("What are you making?").font(heading(ui, 30.)));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("SCAD projects").font(heading(ui, 30.)));
+                        ui.add_space(14.);
+                        if ui.button("New SCAD file").clicked() {
+                            match self.editor.new_source() {
+                                Ok(()) => shell::navigate(ui.ctx(), Tab::Scad),
+                                Err(e) => self.error = Some(e),
+                            }
+                        }
+                        if ui.button("Open SCAD file…").clicked()
+                            && let Some(path) = rfd::FileDialog::new()
+                                .add_filter("OpenSCAD", &["scad"])
+                                .pick_file()
+                        {
+                            self.error = self.open_editor_file(&path).err();
+                            ui.ctx().request_repaint();
+                        }
+                        if ui.button("Folders and ZIPs…").clicked() {
+                            self.editor.show_projects();
+                            shell::navigate(ui.ctx(), Tab::Scad);
+                        }
+                    });
                     ui.add_space(12.);
                     self.model_library(ui, false);
                 });

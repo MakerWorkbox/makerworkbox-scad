@@ -56,6 +56,15 @@ pub(crate) fn queued(ctx: &egui::Context) {
     ctx.request_repaint_after(std::time::Duration::from_millis(2550));
 }
 
+pub(crate) fn caption(ctx: &egui::Context, text: String) {
+    ctx.data_mut(|d| d.insert_temp(key().with("caption"), text));
+}
+pub(crate) fn take_build(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| {
+        d.remove_temp::<bool>(key().with("build"))
+            .unwrap_or_default()
+    })
+}
 pub(super) fn bar(ui: &mut Ui) {
     let n = ui
         .data(|d| d.get_temp::<Navigation>(key()))
@@ -118,8 +127,17 @@ pub(super) fn bar(ui: &mut Ui) {
             navigate(ui.ctx(), Tab::Home);
         }
     }
+    if n.current == Tab::Scad
+        && ui
+            .button(if compact { "Build" } else { "Build model" })
+            .on_hover_text("Build the pinned SCAD file or, if none is pinned, the active file. Include unsaved edits.")
+            .clicked()
+    {
+        ui.data_mut(|d| d.insert_temp(key().with("build"), true));
+        ui.ctx().request_repaint();
+    }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let queue = format!("Queue ({})", n.copies);
+        let queue = format!("Export ({})", n.copies);
         let b = if compact {
             Button::new(queue)
         } else {
@@ -152,6 +170,12 @@ pub(super) fn bar(ui: &mut Ui) {
         if !compact && matches!(n.current, Tab::Cuts | Tab::Queue) && ui.button("Back").clicked() {
             navigate(ui.ctx(), n.previous);
         }
+        if ui.available_width() > 140.
+            && let Some(caption) = ui.data(|d| d.get_temp::<String>(key().with("caption")))
+        {
+            ui.add(egui::Label::new(&caption).truncate())
+                .on_hover_text(&caption);
+        }
     });
 }
 
@@ -177,8 +201,8 @@ mod tests {
             for (name, target) in [
                 ("Planner", Tab::Layout),
                 ("SCAD", Tab::Scad),
-                ("Queue (3)", Tab::Queue),
-                ("Queue (3)", Tab::Scad),
+                ("Export (3)", Tab::Queue),
+                ("Export (3)", Tab::Scad),
                 ("Builder", Tab::Cases),
             ] {
                 h.run();

@@ -115,7 +115,36 @@ fn job_label(
             {
                 split = true;
             }
-            if active.is_some_and(|(source, v)| source == scad.source && v != scad.version) {
+            if let Some(link) = &scad.model {
+                let tag: String = link.revision.chars().take(8).collect();
+                if let Some(model) = project.models.iter().find(|m| m.id == link.id) {
+                    let stale = model.revision() != link.revision;
+                    if stale {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("Queued {tag} · Project part changed"),
+                        );
+                    } else {
+                        ui.small(format!("Current revision · {tag}"));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        let action = if ui.button("Open in Builder").clicked() {
+                            Some(false)
+                        } else if stale && ui.button("Review update").clicked() {
+                            Some(true)
+                        } else {
+                            None
+                        };
+                        if let Some(update) = action {
+                            ui.data_mut(|d| {
+                                d.insert_temp(egui::Id::unique("open-queued-model"), (i, update))
+                            });
+                        }
+                    });
+                } else {
+                    ui.small(format!("Queued {tag} · Source removed"));
+                }
+            } else if active.is_some_and(|(source, v)| source == scad.source && v != scad.version) {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
                     "Design changed or needs a render. This copy keeps the queued shape.",
@@ -152,7 +181,13 @@ impl Desktop {
         let bed = Bed::new(p);
         let mut jobs = self.history.project().jobs.clone();
         let total = jobs.iter().map(Job::copies).sum::<u16>();
-        crate::shell::section(ui, &format!("Queued parts  ·  {total} copies"));
+        crate::shell::section(
+            ui,
+            &format!(
+                "Queued parts  ·  {total} {}",
+                if total == 1 { "copy" } else { "copies" }
+            ),
+        );
         if self
             .history
             .project()
@@ -201,6 +236,29 @@ impl Desktop {
                 });
             }
         });
+        if let Some((i, update)) =
+            ui.data_mut(|d| d.remove_temp::<(usize, bool)>(egui::Id::unique("open-queued-model")))
+            && let Some(Job::Scad { scad, .. }) = jobs.get(i)
+            && let Some(link) = &scad.model
+            && let Some(model) = self
+                .history
+                .project()
+                .models
+                .iter()
+                .find(|m| m.id == link.id)
+                .cloned()
+        {
+            if jobs != self.history.project().jobs
+                && let Err(e) = self.history.set_jobs(jobs.clone())
+            {
+                self.error = Some(e);
+                return;
+            }
+            self.error = self
+                .open_project_model(ui.ctx(), model, update.then(|| (i, scad.clone())))
+                .err();
+            return;
+        }
         if let Some(i) = split {
             self.error = self.separate_solids(i).err();
             return;

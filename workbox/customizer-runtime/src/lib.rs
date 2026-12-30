@@ -47,7 +47,7 @@ pub struct Document {
     files: MemoryFiles,
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub fn digest(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut digest = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
@@ -167,9 +167,26 @@ impl Document {
         Self::restore(json, |entry| Self::from_files(entry, files))
     }
 
+    /// Opt in to a new engine only after the host has confirmed the upgrade.
+    /// Never accept a changed source, schema, default or invalid override.
+    pub fn upgrade_engine(
+        files: BTreeMap<String, Vec<u8>>,
+        json: &str,
+    ) -> Result<(Self, Overrides), String> {
+        Self::restore_inner(json, |entry| Self::from_files(entry, files), true)
+    }
+
     fn restore(
         json: &str,
         load: impl FnOnce(&str) -> Result<Self, String>,
+    ) -> Result<(Self, Overrides), String> {
+        Self::restore_inner(json, load, false)
+    }
+
+    fn restore_inner(
+        json: &str,
+        load: impl FnOnce(&str) -> Result<Self, String>,
+        upgrade: bool,
     ) -> Result<(Self, Overrides), String> {
         let design: Design =
             serde_json::from_str(json).map_err(|e| format!("Invalid SCAD design: {e}"))?;
@@ -191,7 +208,10 @@ impl Document {
                 "Source changed: {path}. Reconnect the saved revision."
             ));
         }
-        if doc.lock != design.lock || doc.defaults() != design.defaults {
+        if (!upgrade && doc.lock.engine != design.lock.engine)
+            || doc.lock.schema != design.lock.schema
+            || doc.defaults() != design.defaults
+        {
             return Err("Engine or parameter schema changed. Reconnect the saved revision.".into());
         }
         let mut values = Overrides::new();

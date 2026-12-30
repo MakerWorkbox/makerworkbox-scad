@@ -87,6 +87,8 @@ pub(super) struct Browser {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Target {
     Project(usize),
+    Remove(usize),
+    Upgrade(usize),
     Library(usize),
     Builtin(Tab, bool),
     Editor(usize),
@@ -111,7 +113,7 @@ impl Model {
     }
     fn group(&self) -> &'static str {
         match self.target {
-            Target::Project(_) => "In this project",
+            Target::Project(_) | Target::Remove(_) | Target::Upgrade(_) => "In this project",
             Target::Library(_) => "My models",
             Target::Builtin(..) => "Built-in models",
             Target::Document | Target::Sample => "SCAD model",
@@ -192,7 +194,7 @@ impl Model {
             );
         }
         r.on_hover_text(match self.target {
-            Target::Editor(_) => format!("Customize a copy of {} with unsaved edits.", self.name),
+            Target::Editor(_) => format!("Build {} with unsaved edits.", self.name),
             _ => format!("{} · {}", self.name, self.detail),
         })
     }
@@ -339,6 +341,25 @@ impl Browser {
                             card_row = None;
                         }
                         crate::home::tile(ui, &m.name, card, keyboard && focused)
+                    } else if let Target::Project(i) = m.target {
+                        ui.horizontal(|ui| {
+                            let w = (ui.available_width() - 48.).max(60.);
+                            let row = ui
+                                .allocate_ui(vec2(w, 46.), |ui| m.show(ui, keyboard && focused))
+                                .inner;
+                            ui.menu_button("…", |ui| {
+                                if ui.button("Reconnect with current engine").clicked() {
+                                    activate = Some(Target::Upgrade(i));
+                                    ui.close();
+                                }
+                                if ui.button("Remove from project").clicked() {
+                                    activate = Some(Target::Remove(i));
+                                    ui.close();
+                                }
+                            });
+                            row
+                        })
+                        .inner
                     } else {
                         m.show(ui, keyboard && focused)
                     };
@@ -363,7 +384,7 @@ enum Action {
 
 impl Desktop {
     pub(crate) fn model_library(&mut self, ui: &mut Ui, local: bool) {
-        let mut models: Vec<_> = builtins(self.tab, self.history.bin().hf.is_some()).collect();
+        let mut models = Vec::<Model>::new();
         let active_id = self
             .custom
             .as_ref()
@@ -378,10 +399,22 @@ impl Desktop {
                 .enumerate()
                 .map(|(i, m)| Model {
                     name: m.entry.clone(),
-                    detail: format!("Part {} · In this project", i + 1),
+                    detail: format!("Part {} · {}", i + 1, &m.revision()[..8]),
                     target: Target::Project(i),
                     active: local && active_id == Some(&m.id),
                     thumbnail: None,
+                }),
+        );
+        models.extend(
+            self.editor
+                .customizer_models()
+                .into_iter()
+                .map(|(i, name)| Model {
+                    thumbnail: None,
+                    name,
+                    detail: "Build from current source".into(),
+                    active: false,
+                    target: Target::Editor(i),
                 }),
         );
         let library = &mut self.source.library;
@@ -433,18 +466,7 @@ impl Desktop {
                 target: Target::Sample,
             });
         }
-        models.extend(
-            self.editor
-                .customizer_models()
-                .into_iter()
-                .map(|(i, name)| Model {
-                    thumbnail: None,
-                    name,
-                    detail: "Customize a copy".into(),
-                    active: false,
-                    target: Target::Editor(i),
-                }),
-        );
+        models.extend(builtins(self.tab, self.history.bin().hf.is_some()));
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
@@ -475,10 +497,27 @@ impl Desktop {
         if let Some(target) = target {
             match target {
                 Target::Project(index) => {
-                    match Design::restore_model(ui.ctx(), &self.history.project().models[index]) {
-                        Ok(d) => self.install_design(ui.ctx(), d),
-                        Err(e) => self.error = Some(e),
-                    }
+                    self.error = self
+                        .open_project_model(
+                            ui.ctx(),
+                            self.history.project().models[index].clone(),
+                            None,
+                        )
+                        .err();
+                }
+                Target::Remove(index) => {
+                    let id = self.history.project().models[index].id.clone();
+                    self.history.remove_model(&id);
+                    self.error = None;
+                    ui.ctx().request_repaint();
+                }
+                Target::Upgrade(index) => {
+                    let model = self.history.project().models[index].clone();
+                    self.error = model
+                        .upgrade()
+                        .and_then(|next| self.history.replace_model(&model, next))
+                        .and_then(|next| self.open_project_model(ui.ctx(), next, None))
+                        .err();
                 }
                 Target::Library(index) => {
                     let name = &self.source.library.files[index];
@@ -507,14 +546,7 @@ impl Desktop {
                     shell::navigate(ui.ctx(), Tab::Document);
                 }
                 Target::Editor(index) => {
-                    match self
-                        .editor
-                        .editor_model(index)
-                        .and_then(|m| Design::from_editor(ui.ctx(), m))
-                    {
-                        Ok(d) => self.install_design(ui.ctx(), d),
-                        Err(e) => self.error = Some(e),
-                    }
+                    self.error = self.build_target(ui.ctx(), Some(index)).err();
                 }
             }
         }

@@ -1,9 +1,11 @@
 //! Builder models live in the project. Standalone designs can still be imported and exported.
 mod github;
 mod library;
+mod workflow;
 const LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Default)]
 pub struct Source {
+    flow: workflow::Flow,
     models: bool,
     compact_preview: Option<bool>,
     library: library::Browser,
@@ -63,6 +65,9 @@ use std::{
 };
 use workbox_cad_ui::SolidView;
 use workbox_scad_ui::Icon;
+pub(crate) fn valid_attribution(url: &str) -> bool {
+    github::parts(url).is_ok()
+}
 pub(crate) fn valid_origin(url: &str, entry: &str) -> bool {
     github::parts(url).is_ok_and(|(_, path)| path == entry)
 }
@@ -80,6 +85,8 @@ enum EditorSource {
 }
 
 pub struct Design {
+    replacing: Option<(usize, crate::queue::Snapshot)>,
+    queue_requested: bool,
     project_model: Option<Model>,
     sample: bool,
     in_library: bool,
@@ -103,9 +110,27 @@ pub struct Design {
 }
 
 impl Design {
+    #[cfg(test)]
+    pub(crate) fn test_status(&self) -> String {
+        format!(
+            "ready={} queue={} reviewing={} final={} error={:?} file_error={:?}",
+            self.ready(),
+            self.queue_requested,
+            self.replacing.is_some(),
+            self.final_render,
+            self.error,
+            self.file_error
+        )
+    }
+    pub(crate) fn leave_builder(&mut self) {
+        self.replacing = None;
+        self.queue_requested = false;
+    }
     fn new(ctx: &egui::Context, doc: Document, values: Overrides) -> Self {
         Self {
             project_model: None,
+            replacing: None,
+            queue_requested: false,
             sample: false,
             in_library: false,
             editor_source: None,
@@ -247,6 +272,7 @@ bracket();"#;
                 == rfd::MessageDialogResult::Yes
     }
     fn invalidate(&mut self) {
+        self.queue_requested = false;
         self.revision += 1;
         self.worker.cancel(self.revision);
         self.running = false;
@@ -383,8 +409,8 @@ bracket();"#;
             "My models"
         } else if self.github.is_some() {
             "GitHub"
-        } else if self.editor_source.is_some() {
-            "Editor copy"
+        } else if self.editor_source.is_some() || self.project_model.is_some() {
+            "SCAD project"
         } else {
             "Local file"
         };
@@ -477,7 +503,13 @@ impl Desktop {
         };
         if active != model {
             match Design::restore_model(ctx, model) {
-                Ok(d) => self.custom = Some(d),
+                Ok(mut d) => {
+                    d.replacing = self.custom.as_mut().and_then(|old| old.replacing.take());
+                    if d.replacing.is_some() {
+                        d.schedule(true);
+                    }
+                    self.custom = Some(d);
+                }
                 Err(e) => {
                     self.custom = None;
                     self.tab = Tab::Home;
@@ -688,10 +720,37 @@ impl Desktop {
         self.project_bar(ui);
         let mut export = None;
         let mut queue = false;
+        let mut edit_source = false;
         let mut save = false;
         let mut remove = false;
         shell::tools(ui, self.mark.id(), self.tab, |ui| {
             let d = self.custom.as_mut().unwrap();
+            if let Some((index, old)) = &d.replacing {
+                let [x, y, z] = old.size();
+                ui.strong(format!(
+                    "Part {} · {x:.1} × {y:.1} × {z:.1} mm queued",
+                    index + 1
+                ));
+                shell::output_tools(ui, |ui| {
+                    queue = ui
+                        .add_enabled(
+                            d.ready()
+                                && d.final_render
+                                && matches!(d.result.as_deref(), Some(Geometry::Solid(_))),
+                            workbox_cad_ui::theme::primary("Update queued copy"),
+                        )
+                        .on_hover_text("Replace the queued shape and keep the quantity")
+                        .clicked();
+                    if ui.button("Cancel update").clicked() {
+                        d.leave_builder();
+                        shell::navigate(ui.ctx(), Tab::Queue);
+                    }
+                    if d.running || d.due.is_some() {
+                        ui.spinner();
+                    }
+                });
+                return;
+            }
             ui.menu_button(("Model", Icon::ChevronDown.image(ui)), |ui| {
                 if ui.button("Save design as…").clicked() {
                     save = true;
@@ -701,6 +760,15 @@ impl Desktop {
                     remove = true;
                     ui.close();
                 }
+                if let Some(url) = d.project_model.as_ref().and_then(|m| m.based_on.as_ref())
+                    && ui
+                        .button("Copy original model link")
+                        .on_hover_text(url)
+                        .clicked()
+                {
+                    ui.ctx().copy_text(url.clone());
+                    ui.close();
+                }
                 if let Some(url) = &d.github
                     && ui.button("Copy source link").on_hover_text(url).clicked()
                 {
@@ -708,6 +776,12 @@ impl Desktop {
                     ui.close();
                 }
             });
+            edit_source = ui
+                .button("Edit SCAD")
+                .on_hover_text(
+                    "Apply these values to the matching SCAD preview, or open an editable copy",
+                )
+                .clicked();
             if ui
                 .selectable_label(d.ready() && !d.final_render, "Preview")
                 .clicked()
@@ -740,8 +814,11 @@ impl Desktop {
                 } else {
                     let ready = d.ready() && d.final_render;
                     queue = ui
-                        .add_enabled(ready, workbox_cad_ui::theme::primary("Add to queue"))
-                        .on_disabled_hover_text("Render the current model first.")
+                        .add_enabled(
+                            !d.queue_requested,
+                            workbox_cad_ui::theme::primary("Add to queue"),
+                        )
+                        .on_hover_text("Render this revision and send it to Export")
                         .clicked();
                     export = shell::export_menu(ui, ready).map(|(_, f)| f);
                 }
@@ -764,27 +841,21 @@ impl Desktop {
                 .export(format, self.history.project().printer.as_ref())
                 .err();
         }
-        if queue && let Some(g) = &d.result {
-            let part = workbox_scad_ui::PrintPart {
-                name: d.doc.entry().into(),
-                source: 0,
-                version: d.revision,
-                geometry: g.clone(),
-            };
-            d.file_error = crate::queue::Snapshot::new(part)
-                .and_then(|scad| {
-                    let mut jobs = self.history.project().jobs.clone();
-                    crate::queue::Job::add(&mut jobs, crate::queue::Job::Scad { scad, copies: 1 });
-                    self.history.set_jobs(jobs)
-                })
-                .err();
-            if d.file_error.is_none() {
-                crate::shell::navigation::queued(ui.ctx());
+        if queue {
+            if !d.ready() || !d.final_render {
+                d.schedule(true);
             }
+            d.queue_requested = true;
+        }
+        if edit_source {
+            self.error = self.edit_scad(ui.ctx()).err();
         }
         self.printer_dialog(ui.ctx());
         let canvas = self.model_panel(ui, "local-parameters", |app, ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| app.custom.as_mut().unwrap().fields(ui));
+            let d = app.custom.as_mut().unwrap();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_enabled_ui(d.replacing.is_none(), |ui| d.fields(ui));
+            });
         });
         let d = self.custom.as_mut().unwrap();
         if d.saved != d.values
@@ -794,6 +865,20 @@ impl Desktop {
             d.file_error = Some(e);
         }
         d.update(ui, frame);
+        if d.queue_requested && (d.ready() || d.error.is_some()) {
+            d.queue_requested = false;
+            if d.error.is_none() {
+                let update = d.replacing.is_some();
+                d.file_error = d.queue_part(&mut self.history).err();
+                if d.file_error.is_none() {
+                    if update {
+                        shell::navigate(ui.ctx(), Tab::Queue);
+                    } else {
+                        shell::navigation::queued(ui.ctx());
+                    }
+                }
+            }
+        }
         canvas.show(ui, |ui| {
             if self.tab == Tab::Document
                 && let Some(e) = &self.error
@@ -838,6 +923,7 @@ mod tests {
         let dims = b"include <depth.scad>\nwidth=5;";
         let values = Overrides::from([("height".into(), customizer_runtime::Literal::Number(8.))]);
         let model = workbox_scad_ui::EditorModel {
+            document: 1,
             root: Some(root),
             entry: entry.into(),
             buffers: [
@@ -862,6 +948,7 @@ mod tests {
     fn untitled_editor_snapshot_can_preview_but_cannot_save_a_design() {
         let entry = "Untitled.scad";
         let model = workbox_scad_ui::EditorModel {
+            document: 1,
             root: None,
             entry: entry.into(),
             buffers: [(entry.into(), b"width=3; cube(width);".as_slice())].into(),

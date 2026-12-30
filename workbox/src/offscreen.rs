@@ -136,6 +136,117 @@ pub(super) fn capture(
         shell::navigate(&h.ctx, Tab::Scad);
         h.run_steps(6);
     }
+    // Plain switching never imports a model. Explicit Build, edit, queue and return use one part.
+    h.state_mut()
+        .editor
+        .set_source("width=8; // [1:20]\ncube(width);".into());
+    h.run_steps(4);
+    let count = h.state().history.project().models.len();
+    h.get_by_label("Build model").click();
+    h.run_steps(5);
+    assert_eq!(h.state().tab, Tab::Document, "{:?}", h.state().error);
+    let id = h
+        .state()
+        .history
+        .project()
+        .models
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    h.get_by_label("Add to queue").click();
+    for _ in 0..100 {
+        h.step();
+        if !h.state().history.project().jobs.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let queue::Job::Scad { scad, .. } = &h.state().history.project().jobs[0] else {
+        panic!()
+    };
+    assert_eq!(scad.model.as_ref().unwrap().id, id);
+    h.run_steps(5);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("builder-part.png"))
+        .unwrap();
+    h.get_by_label("Export (1)").click();
+    h.run_steps(6);
+    assert_eq!(h.state().tab, Tab::Queue);
+    h.get_by_label("Open in Builder").click();
+    h.run_steps(6);
+    assert_eq!(h.state().tab, Tab::Document);
+    h.get_by_label("Edit SCAD").click();
+    h.run_steps(6);
+    assert_eq!(h.state().tab, Tab::Scad);
+    h.get_by_label("Build model").click();
+    h.run_steps(5);
+    assert_eq!(h.state().history.project().models.len(), count + 1);
+    assert_eq!(h.state().history.project().models.last().unwrap().id, id);
+    h.get_by_label("SCAD").click();
+    h.run_steps(5);
+    h.state_mut()
+        .editor
+        .preview_parameters(
+            &[(
+                "width".to_string(),
+                customizer_runtime::Literal::Number(14.),
+            )]
+            .into(),
+        )
+        .unwrap();
+    h.run_steps(4);
+    h.get_by_label("Build model").click();
+    h.run_steps(6);
+    h.get_by_label("Replace part 1").click();
+    h.run_steps(6);
+    assert_eq!(h.state().tab, Tab::Document);
+    h.get_by_label("Export (1)").click();
+    h.run_steps(5);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("export-linked.png"))
+        .unwrap();
+    h.get_by_label("Review update").click();
+    for _ in 0..100 {
+        h.step();
+        if h.state().tab == Tab::Document
+            && h.state()
+                .custom
+                .as_ref()
+                .is_some_and(customizer::Design::ready)
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    h.run_steps(4);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("review-queue.png"))
+        .unwrap();
+    h.get_by_label("Update queued copy").click();
+    for _ in 0..100 {
+        h.step();
+        if h.state().tab == Tab::Queue {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("after-update.png"))
+        .unwrap();
+    assert_eq!(
+        h.state().tab,
+        Tab::Queue,
+        "{:?}",
+        h.state().custom.as_ref().map(|d| d.test_status())
+    );
+    let queue::Job::Scad { scad, .. } = &h.state().history.project().jobs[0] else {
+        panic!()
+    };
+    assert_eq!(scad.size(), [14.; 3]);
+    assert_eq!(scad.model.as_ref().unwrap().id, id);
+    h.get_by_label("SCAD").click();
+    h.run_steps(5);
     h.set_size(egui::vec2(780., 560.));
     h.run_steps(6);
     frame(&gpu, &h.ctx, h.output())
