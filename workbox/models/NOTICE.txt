@@ -1,0 +1,76 @@
+Workshop source and acknowledgments
+
+This independent project uses the following software and model sources.
+No endorsement by the authors, printer manufacturers or case suppliers is implied.
+The AGPL applies to the covered software. Each third-party component keeps
+its own license. This notice does not assign one license to all user designs.
+
+Workshop
+Copyright (c) 2026 EEParker
+GNU AGPL version 3 or later. See LICENSE.txt. No warranty.
+The downloadable Workshop sources include the build scripts and Rust code.
+The 2026-12-24 revision introduces a procedural 42 mm grid seat, regenerates
+the sample projects and selects installed printer profiles by name.
+
+Gridfinity rugged cases
+Gridfinity Rugged Storage Box by smkent (bulbasaur0)
+https://github.com/smkent/monoscad/tree/75d44f287daa04e555bb1436125bb62afc413a97/gridfinity/rugged-box
+CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+Maker Workbox uses the original rugged box model and library, with browser
+rendering parameters, part selection, 0.001 mm overlaps at the lid seal and stacking base, and hardware checks. The clear lid adaptation
+adds a captured window with staggered grid ribs. Stacking lids add optional
+hollow bin retainers and a reinforced 1 U deck joint. The case models,
+adaptations and case illustration are distributed under CC BY-SA 4.0.
+Gridfinity Rebuilt by Kenneth Hodson, based on Gridfinity by Zachary Freedman
+and Voidstar Lab LLC, MIT. See cases/gridfinity-rebuilt-openscad/LICENSE.
+https://github.com/kennetek/gridfinity-rebuilt-openscad/tree/0b7bf6ee7897e68b5c308e5926cd2cb507737822
+
+Gridfinity bins
+Gridfinity Extended by ostat, GNU GPL v3
+https://github.com/ostat/gridfinity_extended_openscad/tree/94d5a3e2d39e0b90894c042a255fc487cfcc9197
+The combined basic cup source is unmodified. It contains routines by
+Justin Lin, copyright 2020 and 2021, under GNU LGPL v3. See LGPL-3.0.txt.
+The replacement bin's retention profile follows the Gridfinity Extended
+Cullenect socket. Workshop changed placement, width and fit controls.
+
+GridClick model options
+GridFlock, copyright (c) 2026 Jonas Konrad
+https://github.com/yawkat/GridFlock/tree/21163a51220cceacceff592174063a10f13a89be
+Workshop uses the MIT option of the dual MIT / CC BY 4.0 grant.
+Modified for segmentation, stackable seats, peel sections and joint fit.
+Gridfinity Rebuilt, copyright (c) 2023 Kenneth Hodson, MIT
+https://github.com/kennetek/gridfinity-rebuilt-openscad/tree/910e22d8607fd7f5f51ad5e5cbc5287a76810bfd
+Threads by Ryan A. Colyer, 2016–2017, CC0 1.0
+https://www.thingiverse.com/thing:1686322
+See bins/gridclick/LICENSE and bins/gridclick/gridfinity-rebuilt-openscad/LICENSE.
+
+Labels
+Cullenect Labels, copyright (c) 2024 Cullen J Webb, MIT
+https://github.com/CullenJWebb/Cullenect-Labels
+Cullenect Label Planner, copyright (c) 2026 Dave Finkelstein, MIT
+https://github.com/dwfinkelstein/cullenect-label-planner
+The Workshop edition adapts the interface, inlays and project export.
+The original projects do not sponsor or endorse this edition.
+
+Geometry engine
+OpenSCAD models run in makerworkbox-scad, GNU AGPL v3 or later. It is an independent
+implementation of the OpenSCAD language. Source: https://github.com/MakerWorkbox/makerworkbox-scad
+Its libraries and fonts are listed in workbox/licenses.txt
+Manifold for GridClick, Apache License 2.0
+https://github.com/elalish/manifold
+
+SBC Case Builder and SBC Model Framework
+Optional downloads by hominoids. Both repositories include the GNU GPL v3.
+https://github.com/hominoids/SBC_Case_Builder/tree/f2d30c4cf1445dd433df64a7e227613c10fc5a6a
+https://github.com/hominoids/SBC_Model_Framework/tree/64d1d48bb469f93eed2c2c59d5366614d7167796
+See GPL-3.0.txt. These model packages are not bundled with the editor.
+
+Inspiration
+The lightweight plate and stack concept was inspired by DJR Engineering LLC.
+https://makerworld.com/en/models/1927235
+https://makerworld.com/en/models/2019539
+The replacement bin concept was inspired by the small bin with a label ledge.
+https://makerworld.com/en/models/1840648
+The original MakerWorld meshes are not included.
+
+Maker Workbox rotates the slide-in case label in assembly previews. The label editor generates a rounded, beveled insert sized to the case holder.

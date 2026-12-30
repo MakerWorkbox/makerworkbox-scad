@@ -1,0 +1,40 @@
+name: Workbox desktop checks
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'gitleaks.zip'
+          Invoke-WebRequest 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'd29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e') { throw 'Gitleaks checksum mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/gitleaks"
+          $scan = "$env:RUNNER_TEMP/gitleaks/gitleaks.exe"
+          $flags = @('--redact=100','--ignore-gitleaks-allow','--max-archive-depth=3','--max-decode-depth=2')
+          & $scan git @flags '--log-opts=HEAD --full-history -m' .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify desktop, shared editor, and portable projects
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./tools/env.ps1
+          cargo test --locked -p workbox-scad-ui
+          Set-Location workbox
+          cargo fmt --check
+          cargo test --locked
+          cargo clippy --locked --all-targets --no-deps -- -D warnings
+          cargo test --locked --manifest-path customizer-runtime/Cargo.toml
+          cargo build --locked
+          node ../tools/licenses.mjs --workbox
+          git diff --exit-code -- licenses.txt

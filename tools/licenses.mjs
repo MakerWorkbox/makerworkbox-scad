@@ -67,7 +67,10 @@ function addCrates(manifest, platform) {
 
 const crates = new Map();
 const editor = process.argv.includes('--editor');
-if (editor) {
+const workbox = process.argv.includes('--workbox');
+if (workbox) {
+  addCrates(join(root, 'workbox/Cargo.toml'), 'x86_64-pc-windows-msvc');
+} else if (editor) {
   addCrates(join(root, 'wasm/ui/Cargo.toml'), 'wasm32-unknown-unknown');
 } else {
   for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin']) {
@@ -88,13 +91,13 @@ function addModule(name) {
   add(`${name} ${version}`, license, folder);
   Object.keys(dependencies).forEach(addModule);
 }
-if (!editor) Object.keys(JSON.parse(readFileSync(join(root, 'app/package.json'), 'utf8')).dependencies).forEach(addModule);
+if (!editor && !workbox) Object.keys(JSON.parse(readFileSync(join(root, 'app/package.json'), 'utf8')).dependencies).forEach(addModule);
 add('Liberation fonts', 'OFL-1.1', join(root, 'crates/scad-engine/fonts'));
 
 const missing = [];
 for (const [name, licence] of withoutText) {
   // These crates offer Apache 2.0 but do not ship its text. Use the copy in wgpu.
-  if (/^(accesskit|ecolor|eframe|egui|egui-wgpu|emath|epaint|epaint_default_fonts|profiling|spirv) /.test(name) && licence?.includes('Apache-2.0')) {
+  if (/^(accesskit(?:_consumer|_windows|_winit)?|ecolor|eframe|egui|egui_extras|egui_glow|egui-winit|egui-wgpu|enum-map(?:-derive)?|emath|epaint|epaint_default_fonts|profiling|spirv) /.test(name) && licence?.includes('Apache-2.0')) {
     const apache = [...texts].find(([text]) => text.startsWith('Apache License') && text.includes('Version 2.0, January 2004'));
     if (apache) {
       apache[1].push(name);
@@ -121,7 +124,7 @@ if (missing.length) throw Error(`Find the licence text of these, and add it to \
 const line = '='.repeat(80);
 const parts = [...texts].map(([text, names]) => `${line}\n${names.join(', ')}\n${line}\n\n${text}\n`);
 writeFileSync(
-  join(root, editor ? 'wasm/dist/editor/licenses.txt' : 'app/public/licenses.txt'),
+  join(root, workbox ? 'workbox/licenses.txt' : editor ? 'wasm/dist/editor/licenses.txt' : 'app/public/licenses.txt'),
   `makerworkbox-scad: a CAD program for the OpenSCAD language
 Copyright (C) 2026 EEParker
 

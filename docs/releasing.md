@@ -1,5 +1,7 @@
 # Desktop releases
 
+The [Workbox preview](../workbox/README.md) builds independently. [Workbox checks](../.github/workflows/workbox.yml) test the preview and its portable project runtime. Keep these checks separate from signed release builds. After updating the engine or dependencies, update the lockfiles in `workbox` and `workbox/customizer-runtime`, then run `node tools/licenses.mjs --workbox` from the repository root.
+
 The [desktop workflow](../.github/workflows/desktop-release.yml) builds native artifacts for `release/X.Y.Z` branches and `vX.Y.Z` tags. Only publishing a release marked **Latest** changes the [update feed](https://github.com/MakerWorkbox/makerworkbox-scad/releases/latest/download/latest.json).
 
 | Platform | First install | Update |

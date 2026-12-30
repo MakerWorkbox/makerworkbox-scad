@@ -20,6 +20,10 @@ This is an early version. The desktop app has been tested on Windows. Linux and 
 - Checks for 3D printing: thin walls, overhangs, bridges, floating parts, holes in the surface, and the size of the bed.
 - MCP server, so that an AI assistant can build, look at and measure models.
 
+## Workbox desktop preview
+
+Build the [3D editor preview](workbox/README.md) to use SCAD, Builder, Planner, and the print queue in one project. The preview uses the local Rust crates and has its own build instructions.
+
 ## Start
 
 [Download the latest desktop release](https://github.com/MakerWorkbox/makerworkbox-scad/releases/latest). Check the release notes for available platforms. Windows uses the x64 setup EXE and Microsoft Edge WebView2. Linux uses an x64 AppImage. On macOS, choose the DMG for Apple silicon (`aarch64`) or Intel (`x86_64`).

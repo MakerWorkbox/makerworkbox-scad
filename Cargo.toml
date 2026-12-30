@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "desktop", "tools/verify-update"]
 # The desktop app needs the built user interface, so it is built on request.
 default-members = ["crates/*"]
-exclude = ["wasm", "target"]
+exclude = ["wasm", "target", "workbox"]
 
 [workspace.package]
 version = "0.1.3"
