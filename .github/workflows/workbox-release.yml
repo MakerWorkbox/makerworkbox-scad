@@ -62,7 +62,7 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 3
         run: |
-          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers
+          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0
           tar -xzf target/workbox-packages/*.tar.gz -C "$RUNNER_TEMP"
           xvfb-run -a "$RUNNER_TEMP/Maker Workbox/makerworkbox-desktop" --smoke "$RUNNER_TEMP/smoke"
       - name: Launch the packaged macOS application
@@ -141,7 +141,7 @@ jobs:
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" "${files[@]}" SHA256SUMS --draft --verify-tag \
             --title "Maker Workbox Desktop $version" \
-            --notes "Download the archive for your operating system and extract it before opening Maker Workbox. Windows builds are unsigned and require the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The macOS app is ad hoc signed and not notarized. If macOS blocks it, choose Open Anyway in System Settings > Privacy & Security after the first launch attempt. Linux requires X11 or XWayland and a Vulkan driver. Linux and macOS builds are experimental. Download updates manually. [Usage and source](https://github.com/$GH_REPO/tree/$TAG/workbox)."
+            --notes "Download the archive for your operating system and extract it before opening Maker Workbox. Windows builds are unsigned and require the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The macOS app is ad hoc signed and not notarized. If macOS blocks it, choose Open Anyway in System Settings > Privacy & Security after the first launch attempt. Linux requires X11 or XWayland, libxkbcommon-x11 and a Vulkan driver. Linux and macOS builds are experimental. Download updates manually. [Usage and source](https://github.com/$GH_REPO/tree/$TAG/workbox)."
           test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 5
           verify_source
           gh release edit "$TAG" --draft=false "${flags[@]}"

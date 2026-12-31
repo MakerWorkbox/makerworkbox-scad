@@ -194,7 +194,7 @@ Choose **SCAD** or launch with `--scad`. The File menu now acts on SCAD files. F
 Extract the archive before starting Maker Workbox. Download updates from [GitHub Releases](https://github.com/MakerWorkbox/makerworkbox-scad/releases). Choose the release named Maker Workbox Desktop.
 
 - Windows x64 requires the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The executable is unsigned.
-- Linux x64 requires X11 or XWayland and a Vulkan driver.
+- Linux x64 requires X11 or XWayland, libxkbcommon-x11 and a Vulkan driver. On Ubuntu, install the keyboard library with `sudo apt install libxkbcommon-x11-0`.
 - On macOS 12 or later, choose the archive for Intel or Apple silicon. The app is ad hoc signed and unnotarized. If macOS blocks it, try opening it once, then choose **Open Anyway** in **System Settings > Privacy & Security**.
 
 Linux and macOS builds are experimental.
