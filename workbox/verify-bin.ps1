@@ -21,8 +21,9 @@ if ($WallSlots) {
     if ($project.version -ne 5 -or $project.bin.hf.case -ne 'Medium' -or $project.bin.hf.distribution -ne 'Columns' -or $project.bin.finish.label -ne 'Snap') {
         throw 'Expected the HF medium bin with snap labels.'
     }
-} elseif ($project.version -ne 1 -or $project.bin.width -ne 2 -or $project.bin.depth -ne 3 -or $project.bin.height -ne 4) {
-    throw 'Expected the default 2 × 3 × 4 U fixture.'
+} elseif ($project.version -ne 6 -or $project.baseplate.size[0] -ne 420 -or $project.baseplate.size[1] -ne 294 -or
+          $project.bin.width -ne 2 -or $project.bin.depth -ne 3 -or $project.bin.height -ne 4) {
+    throw 'Expected the default 2 × 3 × 4 U bin and 420 × 294 mm baseplate.'
 }
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath (Join-Path $Folder 'bin.3mf')))
 try {
