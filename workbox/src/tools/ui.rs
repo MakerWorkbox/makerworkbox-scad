@@ -1,10 +1,10 @@
 use super::{LIMIT, Pocket, Shape, Tools};
 use crate::shell;
-#[cfg(not(target_arch = "wasm32"))]
-use {super::svg, crate::project};
 use eframe::egui::{self, Ui};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
+#[cfg(not(target_arch = "wasm32"))]
+use {super::svg, crate::project};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

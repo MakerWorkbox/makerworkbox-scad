@@ -1,12 +1,12 @@
-#[cfg(not(target_arch = "wasm32"))]
-mod find;
 #[cfg(target_arch = "wasm32")]
 #[path = "web/toolbar.rs"]
 mod browser;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{navigation,tools,switch};
+#[cfg(not(target_arch = "wasm32"))]
+mod find;
 #[cfg(target_arch = "wasm32")]
 use crate::icons::Icon;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use browser::{navigation, switch, tools};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod navigation;
 #[cfg(not(target_arch = "wasm32"))]
@@ -17,9 +17,9 @@ use crate::Desktop;
 #[cfg(not(target_arch = "wasm32"))]
 pub use chrome::fonts;
 use workbox_cad_ui::theme;
-pub use workbox_cad_ui::theme::{field_response, section, tab_strip};
 #[cfg(not(target_arch = "wasm32"))]
 pub use workbox_cad_ui::theme::{field, list_row};
+pub use workbox_cad_ui::theme::{field_response, section, tab_strip};
 
 pub struct Canvas(pub(crate) bool);
 impl Canvas {
@@ -92,9 +92,9 @@ pub fn sidebar(ui: &mut Ui, id: &'static str, body: impl FnOnce(&mut Ui)) -> Can
     Canvas(true)
 }
 
-use eframe::egui::{self, Ui};
 #[cfg(not(target_arch = "wasm32"))]
 use eframe::egui::Color32;
+use eframe::egui::{self, Ui};
 #[cfg(not(target_arch = "wasm32"))]
 use workbox_scad_ui::{
     Icon,

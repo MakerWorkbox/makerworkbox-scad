@@ -1,8 +1,8 @@
 //! Snap labels share the planner's model, font catalog and portable label format.
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
-mod fonts;
 pub(crate) mod controls;
+mod fonts;
 pub(crate) fn font_licenses() -> &'static [(String, String)] {
     static LICENSES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
         let mut archive =

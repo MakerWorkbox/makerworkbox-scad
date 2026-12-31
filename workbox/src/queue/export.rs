@@ -248,7 +248,11 @@ impl Batch {
         })
     }
 
-    pub(crate) fn archive(&self, p: &Project, file: &mut (impl Write + io::Seek)) -> io::Result<()> {
+    pub(crate) fn archive(
+        &self,
+        p: &Project,
+        file: &mut (impl Write + io::Seek),
+    ) -> io::Result<()> {
         let mut zip = ZipWriter::new(file);
         let options = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)

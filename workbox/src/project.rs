@@ -1,6 +1,6 @@
 pub mod cabinet;
-pub(crate) mod origin;
 pub(crate) mod models;
+pub(crate) mod origin;
 use crate::{
     baseplate::Baseplate,
     bin::Bin,
