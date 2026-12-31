@@ -15,13 +15,13 @@ desktop/gen/
 
 # Keep planning and research material local, including standalone documents.
 /[Pp][Ll][Aa][Nn]/
-docs/[Pp][Ll][Aa][Nn]/
+**/docs/[Pp][Ll][Aa][Nn]/
 /[Pp][Ll][Aa][Nn][Ss]/
-docs/[Pp][Ll][Aa][Nn][Ss]/
+**/docs/[Pp][Ll][Aa][Nn][Ss]/
 /[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]/
-docs/[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]/
+**/docs/[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]/
 /[Pp][Rr][Dd]/
-docs/[Pp][Rr][Dd]/
+**/docs/[Pp][Rr][Dd]/
 [Pp][Ll][Aa][Nn].md
 [Pp][Ll][Aa][Nn][Ss].md
 *[-_ ][Pp][Ll][Aa][Nn].md
