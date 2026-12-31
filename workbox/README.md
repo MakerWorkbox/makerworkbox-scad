@@ -189,6 +189,16 @@ Select **Builder**, **Planner**, or **SCAD** to change tools. With a workbench t
 
 Choose **SCAD** or launch with `--scad`. The File menu now acts on SCAD files. For standalone SCAD, run `cargo run --locked -p makerworkbox-scad-native` from the SCAD checkout. Pass a project folder or a script after `--` to open it directly. The standalone app keeps its own preferences and recent projects.
 
+## Run a downloaded build
+
+Extract the archive before starting Maker Workbox. Download updates from [GitHub Releases](https://github.com/MakerWorkbox/makerworkbox-scad/releases). Choose the release named Maker Workbox Desktop.
+
+- Windows x64 requires the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The executable is unsigned.
+- Linux x64 requires X11 or XWayland and a Vulkan driver.
+- On macOS 12 or later, choose the archive for Intel or Apple silicon. The app is ad hoc signed and unnotarized. If macOS blocks it, try opening it once, then choose **Open Anyway** in **System Settings > Privacy & Security**.
+
+Linux and macOS builds are experimental.
+
 ## Build on Windows
 
 1. Install the build prerequisites in the [SCAD guide](../README.md).

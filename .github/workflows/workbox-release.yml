@@ -1,0 +1,150 @@
+name: Maker Workbox Desktop packages
+on:
+  push:
+    tags: ['workbox-v*']
+    branches: ['feature/**']
+    paths:
+      - '.github/workflows/workbox-release.yml'
+      - 'tools/package-workbox.py'
+      - 'workbox/Cargo.toml'
+      - 'workbox/Cargo.lock'
+      - 'workbox/verify-bin.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/workbox.yml
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            platform: windows-x86_64
+          - runner: ubuntu-22.04
+            platform: linux-x86_64
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      PYTHON: ${{ startsWith(matrix.runner, 'windows') && 'python' || 'python3' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check tag against the desktop version
+        run: ${{ env.PYTHON }} tools/package-workbox.py check
+      - name: Install native build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev ninja-build libxkbcommon-dev libx11-dev libxcb1-dev libgtk-3-dev libssl-dev
+      - name: Build Maker Workbox and test geometry and project files
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows) { . ./tools/env.ps1 }
+          Set-Location workbox
+          cargo build --locked --release
+          cargo test --locked --release small_storehouse
+      - name: Package the application and notices
+        run: ${{ env.PYTHON }} tools/package-workbox.py ${{ matrix.platform }}
+      - name: Launch the packaged Linux application
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        run: |
+          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers
+          tar -xzf target/workbox-packages/*.tar.gz -C "$RUNNER_TEMP"
+          xvfb-run -a "$RUNNER_TEMP/Maker Workbox/makerworkbox-desktop" --smoke "$RUNNER_TEMP/smoke"
+      - name: Launch the packaged macOS application
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          ditto -x -k target/workbox-packages/*.zip "$RUNNER_TEMP/preview"
+          app="$RUNNER_TEMP/preview/Maker Workbox/Maker Workbox.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/Maker Workbox" --smoke "$RUNNER_TEMP/smoke"
+      - name: Launch the packaged Windows application
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          Expand-Archive -Path target/workbox-packages/*.zip -DestinationPath $env:RUNNER_TEMP/preview
+          $bin = "$env:RUNNER_TEMP/preview/Maker Workbox/makerworkbox-desktop.exe"
+          if (!(Test-Path -LiteralPath $bin)) { throw "Missing desktop executable" }
+          $run = Start-Process -FilePath $bin -ArgumentList '--smoke',"`"$env:RUNNER_TEMP/smoke`"" -WindowStyle Hidden -PassThru
+          $null = $run.Handle
+          if (!$run.WaitForExit(90000)) { $run.Kill(); throw "Desktop launch timed out" }
+          if ($run.ExitCode -ne 0) { throw "Desktop launch failed" }
+      - name: Check screenshot, project and exported 3MF
+        shell: pwsh
+        run: |
+          if ((Get-Item "$env:RUNNER_TEMP/smoke/bin.png").Length -eq 0) { throw "Empty screenshot" }
+          ./workbox/verify-bin.ps1 "$env:RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workbox-${{ matrix.platform }}
+          path: target/workbox-packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/workbox-v')
+    needs: [checks, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: workbox-*
+          path: packages
+          merge-multiple: true
+      - name: Publish all four packages together
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=${TAG#workbox-v}
+          verify_source() {
+            test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          }
+          verify_source
+          previous=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          existing=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | .tag_name')
+          if grep -Fxq "$TAG" <<< "$existing"; then
+            echo "A release or draft already exists for $TAG. Review it before retrying."
+            exit 1
+          fi
+          files=()
+          for platform in windows-x86_64.zip linux-x86_64.tar.gz macos-arm64.zip macos-x86_64.zip; do
+            file="makerworkbox-$version-$platform"
+            test -s "$file"
+            files+=("$file")
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          flags=(--latest=false)
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "${files[@]}" SHA256SUMS --draft --verify-tag \
+            --title "Maker Workbox Desktop $version" \
+            --notes "Download the archive for your operating system and extract it before opening Maker Workbox. Windows builds are unsigned and require the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The macOS app is ad hoc signed and not notarized. If macOS blocks it, choose Open Anyway in System Settings > Privacy & Security after the first launch attempt. Linux requires X11 or XWayland and a Vulkan driver. Linux and macOS builds are experimental. Download updates manually. [Usage and source](https://github.com/$GH_REPO/tree/$TAG/workbox)."
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 5
+          verify_source
+          gh release edit "$TAG" --draft=false "${flags[@]}"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$previous"
+          gh release download "$previous" --pattern latest.json --output latest.json
+          test -s latest.json
