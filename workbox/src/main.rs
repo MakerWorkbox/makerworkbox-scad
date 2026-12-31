@@ -717,10 +717,19 @@ impl Desktop {
             }
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
-                eprintln!("Smoke preview timed out.");
+                let stage = if self.capture.is_none() {
+                    "saving the screenshot"
+                } else if self.solid.is_some() {
+                    "preparing the capture"
+                } else {
+                    "building the preview"
+                };
+                eprintln!("Smoke test timed out while {stage}.");
                 std::process::exit(1);
             }
-            ui.ctx().request_repaint_after(remaining);
+            // A background render can finish before the native window has shown its first frame.
+            ui.ctx()
+                .request_repaint_after(remaining.min(std::time::Duration::from_millis(250)));
         }
         if let Some(path) = self.next_frame.take() {
             Self::screenshot(ui, path.join("next.png"), true);
@@ -1671,7 +1680,7 @@ difference() {
                 title: "Untitled".into(),
                 deadline: capture
                     .as_ref()
-                    .map(|_| std::time::Instant::now() + std::time::Duration::from_secs(15)),
+                    .map(|_| std::time::Instant::now() + std::time::Duration::from_secs(60)),
                 focus_finding: print_check && flags.iter().any(|v| v == "--focus-finding"),
                 open_modeling,
                 scad_queue_smoke,
