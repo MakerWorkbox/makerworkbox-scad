@@ -18,6 +18,8 @@ const elsewhere = {
   dlopen2: 'dlopen2.txt',
   dlopen2_derive: 'dlopen2.txt',
   block2: 'objc2.txt',
+  dispatch: 'sheldon-mit.txt',
+  'objc-sys': 'sheldon-mit.txt',
   dispatch2: 'objc2.txt',
   'alloc-stdlib': 'alloc-no-stdlib',
   selectors: 'cssparser',
@@ -68,15 +70,13 @@ function addCrates(manifest, platform) {
 const crates = new Map();
 const editor = process.argv.includes('--editor');
 const workbox = process.argv.includes('--workbox');
-if (workbox) {
-  addCrates(join(root, 'workbox/Cargo.toml'), 'x86_64-pc-windows-msvc');
-} else if (editor) {
+if (editor && !workbox) {
   addCrates(join(root, 'wasm/ui/Cargo.toml'), 'wasm32-unknown-unknown');
 } else {
   for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin']) {
-    addCrates(join(root, 'Cargo.toml'), target);
+    addCrates(join(root, workbox ? 'workbox/Cargo.toml' : 'Cargo.toml'), target);
   }
-  addCrates(join(root, 'wasm/Cargo.toml'), 'wasm32-unknown-unknown');
+  if (!workbox) addCrates(join(root, 'wasm/Cargo.toml'), 'wasm32-unknown-unknown');
 }
 for (const [name, { license, folder }] of [...crates].sort(([a], [b]) => a.localeCompare(b))) add(name, license, folder);
 
@@ -98,7 +98,7 @@ add('Liberation fonts', 'OFL-1.1', join(root, 'crates/scad-engine/fonts'));
 const missing = [];
 for (const [name, licence] of withoutText) {
   // These crates offer Apache 2.0 but do not ship its text. Use the copy in wgpu.
-  if (/^(accesskit(?:_consumer|_windows|_winit)?|ecolor|eframe|egui|egui_extras|egui_glow|egui-winit|egui-wgpu|enum-map(?:-derive)?|emath|epaint|epaint_default_fonts|profiling|spirv) /.test(name) && licence?.includes('Apache-2.0')) {
+  if (/^(accesskit(?:_consumer|_windows|_winit|_macos|_unix|_atspi_common)?|ecolor|eframe|egui|egui_extras|egui_glow|egui-winit|egui-wgpu|enum-map(?:-derive)?|emath|epaint|epaint_default_fonts|profiling|spirv) /.test(name) && licence?.includes('Apache-2.0')) {
     const apache = [...texts].find(([text]) => text.startsWith('Apache License') && text.includes('Version 2.0, January 2004'));
     if (apache) {
       apache[1].push(name);
