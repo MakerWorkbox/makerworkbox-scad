@@ -22,7 +22,7 @@ mod print;
 mod project;
 pub use project::EditorModel;
 mod queue;
-pub use queue::PrintPart;
+use crate::PrintPart;
 mod surface;
 use controls::Controls;
 use project::{

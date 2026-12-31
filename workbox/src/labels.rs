@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 mod fonts;
+pub(crate) mod controls;
 pub(crate) fn font_licenses() -> &'static [(String, String)] {
     static LICENSES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
         let mut archive =
@@ -64,9 +65,12 @@ pub fn case_font(engine: &mut scad_engine::Engine, text: &str) -> Result<String,
 mod grid;
 mod icons;
 pub(crate) mod installed;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod sheets;
 pub use grid::Defaults;
+#[cfg(not(target_arch = "wasm32"))]
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
 pub use ui::Workbench;
 pub(crate) mod accessory;
 mod render;

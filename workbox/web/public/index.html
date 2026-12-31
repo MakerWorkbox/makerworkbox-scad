@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="./favicon-32.png">
+<title>Maker Workbox · SCAD, Builder and Planner</title>
+<style>
+  body { margin:0; background:#1d2125; color:#e6eeeb; font:15px/1.5 system-ui,sans-serif }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; outline:none }
+  main { position:absolute; inset:0; margin:auto; height:fit-content; width:min(90%,32rem); text-align:center }
+  a {color:#96dec5}
+</style>
+<canvas id="workbox" aria-label="Maker Workbox"></canvas>
+<main><h1>Maker Workbox</h1><p role="status">Opening the 3D editor…</p>
+<a href="https://makerworkbox.com/">Back to Maker Workbox</a></main>
+<input id="files" hidden type="file" accept=".mwb,.scad">
+<input id="folder" hidden type="file" webkitdirectory multiple>
+<script type="module" src="./app.js"></script>
+</html>

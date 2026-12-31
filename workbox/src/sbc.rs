@@ -9,8 +9,11 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+#[cfg(not(target_arch = "wasm32"))]
 mod download;
+#[cfg(not(target_arch = "wasm32"))]
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
 pub use ui::Workbench;
 
 const BOARDS: [(&str, &str, f64, f64, f64); 5] = [
@@ -67,6 +70,7 @@ impl Default for Layer {
 }
 
 const LIBRARY_HASH: &str = "177dda470b1bc70bef4038c5eda15647e935cb51257ce3069b9948ebcc4402b7";
+#[cfg(not(target_arch = "wasm32"))]
 fn cache_path() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| {
         d.join("MakerWorkbox")
@@ -74,6 +78,7 @@ fn cache_path() -> Option<PathBuf> {
             .join(format!("{LIBRARY_HASH}.zip"))
     })
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn local_library() -> Option<Result<MemoryFiles, String>> {
     let mut paths = Vec::new();
     if let Some(p) = std::env::var_os("MWB_SBC_ARCHIVE") {

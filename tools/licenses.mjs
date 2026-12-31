@@ -68,10 +68,11 @@ function addCrates(manifest, platform) {
 }
 
 const crates = new Map();
-const editor = process.argv.includes('--editor');
+const browser = process.argv.includes('--browser');
+const editor = browser || process.argv.includes('--editor');
 const workbox = process.argv.includes('--workbox');
 if (editor && !workbox) {
-  addCrates(join(root, 'wasm/ui/Cargo.toml'), 'wasm32-unknown-unknown');
+  addCrates(join(root, browser ? 'workbox/web/Cargo.toml' : 'wasm/ui/Cargo.toml'), 'wasm32-unknown-unknown');
 } else {
   for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin']) {
     addCrates(join(root, workbox ? 'workbox/Cargo.toml' : 'Cargo.toml'), target);
@@ -98,7 +99,7 @@ add('Liberation fonts', 'OFL-1.1', join(root, 'crates/scad-engine/fonts'));
 const missing = [];
 for (const [name, licence] of withoutText) {
   // These crates offer Apache 2.0 but do not ship its text. Use the copy in wgpu.
-  if (/^(accesskit(?:_consumer|_windows|_winit|_macos|_unix|_atspi_common)?|ecolor|eframe|egui|egui_extras|egui_glow|egui-winit|egui-wgpu|enum-map(?:-derive)?|emath|epaint|epaint_default_fonts|profiling|spirv) /.test(name) && licence?.includes('Apache-2.0')) {
+  if (/^(accesskit(?:_consumer|_windows|_winit|_macos|_unix|_atspi_common)?|ecolor|eframe|egui|egui_extras|egui_glow|egui-winit|egui-wgpu|enum-map(?:-derive)?|emath|epaint|epaint_default_fonts|profiling|spirv|uuid-rng-internal) /.test(name) && licence?.includes('Apache-2.0')) {
     const apache = [...texts].find(([text]) => text.startsWith('Apache License') && text.includes('Version 2.0, January 2004'));
     if (apache) {
       apache[1].push(name);
@@ -123,9 +124,14 @@ for (const [name, licence] of withoutText) {
 if (missing.length) throw Error(`Find the licence text of these, and add it to \`elsewhere\`:\n${missing.join('\n')}`);
 
 const line = '='.repeat(80);
+const models = browser ? [
+  'NOTICE.txt', 'labels/NOTICE', 'labels/LICENSE', 'labels/LICENSE.upstream', 'cases/LICENSE',
+  'cases/gridfinity-rebuilt-openscad/LICENSE', 'bins/gridclick/LICENSE',
+  'bins/gridclick/gridfinity-rebuilt-openscad/LICENSE', 'GPL-3.0.txt', 'LGPL-3.0.txt',
+].map(name => name + '\n' + readFileSync(join(root, 'workbox/models', name), 'utf8')).join('\n\n') : '';
 const parts = [...texts].map(([text, names]) => `${line}\n${names.join(', ')}\n${line}\n\n${text}\n`);
 writeFileSync(
-  join(root, workbox ? 'workbox/licenses.txt' : editor ? 'wasm/dist/editor/licenses.txt' : 'app/public/licenses.txt'),
+  join(root, workbox ? 'workbox/licenses.txt' : browser ? 'wasm/dist/workbox/licenses.txt' : editor ? 'wasm/dist/editor/licenses.txt' : 'app/public/licenses.txt'),
   `makerworkbox-scad: a CAD program for the OpenSCAD language
 Copyright (C) 2026 EEParker
 
@@ -142,7 +148,7 @@ ${line}
 ${readFileSync(join(root, 'LICENSE'), 'utf8').trim()}
 
 ${line}
-Software and fonts in this program
+${models ? models + '\n\n' + line + '\n' : ''}Software and fonts in this program
 ${line}
 
 ${parts.join('\n').replace(/[ \t]+$/gm, '')}`,

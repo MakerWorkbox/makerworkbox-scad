@@ -1,5 +1,7 @@
-use super::{LIMIT, Pocket, Shape, Tools, svg};
-use crate::{project, shell};
+use super::{LIMIT, Pocket, Shape, Tools};
+use crate::shell;
+#[cfg(not(target_arch = "wasm32"))]
+use {super::svg, crate::project};
 use eframe::egui::{self, Ui};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::Path};
@@ -32,6 +34,7 @@ fn load(text: &str) -> Result<Tools, String> {
     Ok(file.tools)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn save(tools: Tools) -> Result<(), String> {
     let Some(path) = rfd::FileDialog::new()
         .add_filter("Tool profile", &["json"])
@@ -164,6 +167,7 @@ fn stem(path: &Path) -> String {
 }
 
 impl Editor {
+    #[cfg(not(target_arch = "wasm32"))]
     fn start_scad(&mut self, size: [f64; 3]) -> Result<(), String> {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("OpenSCAD model", &["scad"])
@@ -198,6 +202,7 @@ impl Editor {
 }
 
 impl Tools {
+    #[cfg(not(target_arch = "wasm32"))]
     fn import(&mut self, size: [f64; 3], svg_file: bool) -> Result<Option<usize>, String> {
         let dialog = rfd::FileDialog::new();
         let Some(path) = (if svg_file {
@@ -246,6 +251,7 @@ impl Tools {
             "{:.1} × {:.1} mm usable · Origin at center",
             size[0], size[1]
         ));
+        #[cfg(not(target_arch = "wasm32"))]
         let mut open_photo = false;
         ui.add_enabled_ui(
             draft.pockets.len() < LIMIT && editor.worker.is_none(),
@@ -260,6 +266,7 @@ impl Tools {
                     {
                         editor.append(&mut draft, Pocket::new(size, Shape::Rectangle));
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
                     if cols[1]
                         .add_sized(
                             [cols[1].available_width(), 28.],
@@ -278,6 +285,7 @@ impl Tools {
                         }
                     }
                 });
+                #[cfg(not(target_arch = "wasm32"))]
                 ui.columns(3, |cols| {
                     let button = |u: &mut Ui, label: &str, hint: &str| {
                         u.add_sized([u.available_width(), 28.], egui::Button::new(label))
@@ -306,6 +314,7 @@ impl Tools {
                 });
             },
         );
+        #[cfg(not(target_arch = "wasm32"))]
         match super::photo::show(ui, key.with(revision), open_photo) {
             Ok(Some(shape)) => editor.append(&mut draft, outline(size, "Traced tool", shape)),
             Err(e) => editor.error = Some(e),
@@ -367,6 +376,7 @@ impl Tools {
                 *self = draft;
                 if !self.pockets.is_empty() {
                     editor.selected = editor.selected.min(self.pockets.len() - 1);
+                    #[cfg(not(target_arch = "wasm32"))]
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .button("Save tool…")

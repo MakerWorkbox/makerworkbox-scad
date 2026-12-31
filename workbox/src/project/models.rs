@@ -125,12 +125,12 @@ pub(super) fn validate(models: &[Model]) -> Result<(), String> {
             return Err("Each model needs a unique ID.".into());
         }
         if let Some(origin) = &model.origin
-            && !crate::customizer::valid_origin(origin, &model.entry)
+            && !super::origin::parts(origin).is_ok_and(|(_, path)| path == model.entry)
         {
             return Err("The model's source link does not match its entry.".into());
         }
         if let Some(url) = &model.based_on
-            && !crate::customizer::valid_attribution(url)
+            && super::origin::parts(url).is_err()
         {
             return Err("Invalid SCAD attribution link.".into());
         }

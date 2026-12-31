@@ -822,6 +822,7 @@ impl Desktop {
         }
         crate::shell::tools(ui, self.mark.id(), crate::Tab::Layout, |ui| {
             self.planner.drawer_views(ui, self.history.project(), false);
+            #[cfg(not(target_arch = "wasm32"))]
             if self.planner.interior && ui.button("Return to case").clicked() {
                 self.case.reset();
                 self.tab = Tab::Cases;
@@ -872,6 +873,7 @@ impl Desktop {
         if self.planner.interior && self.history.project().interior.is_none() {
             self.planner = Planner::default();
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let mut build = false;
         let mut plan = self.planner.plan(self.history.project()).clone();
         let current = self.history.bin();
@@ -908,6 +910,7 @@ impl Desktop {
                 planner.confirm_replace = false;
                 plan = self.history.project().layout.clone();
                 self.plates = Default::default();
+                #[cfg(not(target_arch = "wasm32"))]
                 self.case.reset();
                 self.error = None;
                 ui.ctx().request_repaint();
@@ -954,6 +957,7 @@ impl Desktop {
                                 }
                             }
                         }
+                        #[cfg(not(target_arch = "wasm32"))]
                         match planner.case_actions(ui, self.history.project(), &mut plan) {
                             Ok(clicked) => build = clicked,
                             Err(e) => self.error = Some(e),
@@ -1198,6 +1202,7 @@ impl Desktop {
         {
             planner.label_batch = None;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if build {
             self.error = self.history.build_case().err();
             if self.error.is_none() {
@@ -1205,7 +1210,10 @@ impl Desktop {
                 self.tab = Tab::Cases;
                 ui.ctx().request_repaint();
             }
-        } else if plan != *planner.plan(self.history.project()) {
+        }
+        #[cfg(target_arch = "wasm32")]
+        let build = false;
+        if !build && plan != *planner.plan(self.history.project()) {
             self.error = if planner.interior {
                 self.history.set_interior(plan)
             } else {

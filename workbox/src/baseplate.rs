@@ -58,7 +58,7 @@ pub fn bed(printer: Option<&Printer>) -> [f64; 2] {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Segment {
     pub id: usize,
     pub cells: [u32; 2],

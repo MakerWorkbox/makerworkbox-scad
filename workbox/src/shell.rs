@@ -1,11 +1,25 @@
+#[cfg(not(target_arch = "wasm32"))]
 mod find;
+#[cfg(target_arch = "wasm32")]
+#[path = "web/toolbar.rs"]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use browser::{navigation,tools,switch};
+#[cfg(target_arch = "wasm32")]
+use crate::icons::Icon;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod navigation;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use find::Find;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::Desktop;
+#[cfg(not(target_arch = "wasm32"))]
 pub use chrome::fonts;
 use workbox_cad_ui::theme;
-pub use workbox_cad_ui::theme::{field, field_response, list_row, section, tab_strip};
+pub use workbox_cad_ui::theme::{field_response, section, tab_strip};
+#[cfg(not(target_arch = "wasm32"))]
+pub use workbox_cad_ui::theme::{field, list_row};
 
 pub struct Canvas(pub(crate) bool);
 impl Canvas {
@@ -78,7 +92,10 @@ pub fn sidebar(ui: &mut Ui, id: &'static str, body: impl FnOnce(&mut Ui)) -> Can
     Canvas(true)
 }
 
-use eframe::egui::{self, Color32, Ui};
+use eframe::egui::{self, Ui};
+#[cfg(not(target_arch = "wasm32"))]
+use eframe::egui::Color32;
+#[cfg(not(target_arch = "wasm32"))]
 use workbox_scad_ui::{
     Icon,
     shell::{self as chrome, App, Host},
@@ -166,7 +183,7 @@ pub fn option_button(ui: &Ui, selected: bool, label: impl Into<String>) -> egui:
 
 pub fn model_preview(
     ui: &mut Ui,
-    editor: &mut workbox_scad_ui::Workbench,
+    editor: &mut crate::HostEditor,
     view: &mut workbox_cad_ui::SolidView,
     current: bool,
 ) {
@@ -220,141 +237,12 @@ pub enum Tab {
     Cuts,
 }
 
-const LEGACY_TABS: [Tab; 8] = [
-    Tab::Bins,
-    Tab::Scad,
-    Tab::Layout,
-    Tab::Baseplates,
-    Tab::Labels,
-    Tab::Cases,
-    Tab::Cuts,
-    Tab::Queue,
-];
-const LEGACY_APPS: [App; 8] = [
-    App {
-        name: "Bins",
-        description: "Design Gridfinity and HF storage bins",
-        icon: Icon::Box,
-        color: Color32::from_rgb(102, 221, 179),
-    },
-    chrome::SCAD,
-    App {
-        name: "Layout",
-        description: "Arrange bins in a drawer or case",
-        icon: Icon::SquareSplitHorizontal,
-        color: Color32::from_rgb(134, 200, 255),
-    },
-    App {
-        name: "Baseplates",
-        description: "Divide a GridClick base into printable tiles",
-        icon: Icon::Shapes,
-        color: Color32::from_rgb(160, 220, 152),
-    },
-    App {
-        name: "Labels",
-        description: "Create labels, sockets and test pieces",
-        icon: Icon::FileText,
-        color: Color32::from_rgb(255, 211, 110),
-    },
-    App {
-        name: "Cases",
-        description: "Build a rugged case with a fitted interior",
-        icon: Icon::FileBox,
-        color: Color32::from_rgb(192, 167, 253),
-    },
-    App {
-        name: "Cut optimizer",
-        description: "Plan linear and panel cuts in one project",
-        icon: Icon::Ruler,
-        color: Color32::from_rgb(255, 168, 114),
-    },
-    App {
-        name: "Print queue",
-        description: "Arrange parts on plates and export 3MF",
-        icon: Icon::PrinterCheck,
-        color: Color32::from_rgb(255, 184, 186),
-    },
-];
-pub const SCAD_MODELS: App = App {
-    name: "SCAD models",
-    description: "Customize a local or GitHub SCAD model",
-    icon: Icon::SlidersHorizontal,
-    color: Color32::from_rgb(114, 213, 208),
-};
-const SBC: App = App {
-    name: "SBC cases",
-    description: "Fit an enclosure to a single-board computer",
-    icon: Icon::SquareRoundCorner,
-    color: Color32::from_rgb(240, 161, 199),
-};
-const HOME: App = App {
-    name: "Builder",
-    description: "Browse models or open a project",
-    ..LEGACY_APPS[3]
-};
-const PRIMARY: [Tab; 7] = [
-    Tab::Scad,
-    Tab::Gallery,
-    Tab::Bins,
-    Tab::Cases,
-    Tab::Sbc,
-    Tab::Layout,
-    Tab::Labels,
-];
-const PLANNER: App = App {
-    name: "Planner",
-    description: "Arrange bins and size a drawer baseplate",
-    ..LEGACY_APPS[2]
-};
-const PILOT: bool = cfg!(feature = "customizer");
-pub fn model(tab: Tab) -> App {
-    if tab == Tab::Sbc {
-        return SBC;
-    }
-    LEGACY_APPS[LEGACY_TABS.iter().position(|&t| t == tab).unwrap()]
-}
-pub fn app(tab: Tab) -> App {
-    if tab == Tab::Home {
-        return HOME;
-    }
-    if PILOT {
-        match tab {
-            Tab::Document | Tab::Gallery => return SCAD_MODELS,
-            Tab::Layout | Tab::Baseplates => return PLANNER,
-            _ => {}
-        }
-    }
-    model(tab)
-}
-fn tabs() -> &'static [Tab] {
-    if PILOT { &PRIMARY } else { &LEGACY_TABS }
-}
-pub fn host(mark: egui::TextureId) -> Host<'static> {
-    Host {
-        thumbnail: Some(crate::home::workspace_art),
-        mark,
-        navigation: PILOT.then_some(navigation::bar),
-        apps: if PILOT { &[] } else { &LEGACY_APPS },
-        utilities: &[],
-        version: env!("CARGO_PKG_VERSION"),
-    }
-}
+#[cfg(not(target_arch = "wasm32"))]
+include!("shell/native.rs");
+
 pub fn navigate(ctx: &egui::Context, tab: Tab) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("destination"), Some(tab)));
     ctx.request_repaint();
-}
-pub fn switch(ctx: &egui::Context) -> Option<Tab> {
-    if let Some(tab) = ctx.data_mut(|d| {
-        d.remove_temp::<Option<Tab>>(egui::Id::unique("destination"))
-            .flatten()
-    }) {
-        return Some(tab);
-    }
-    let name = chrome::take_switch(ctx)?;
-    tabs().iter().copied().find(|&tab| app(tab).name == name)
-}
-pub fn tools(ui: &mut Ui, mark: egui::TextureId, tab: Tab, actions: impl FnOnce(&mut Ui)) {
-    chrome::toolbar(ui, &host(mark), app(tab), actions)
 }
 pub fn output_tools(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
@@ -389,6 +277,7 @@ pub fn export_menu(ui: &mut Ui, enabled: bool) -> Option<(&'static str, scad_eng
     selected.filter(|_| enabled)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Desktop {
     pub fn project_bar(&mut self, ui: &mut Ui) {
         let doc = self.title.clone();

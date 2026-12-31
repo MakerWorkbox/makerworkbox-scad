@@ -7,6 +7,7 @@ use nameplate::Holder;
 type Generated = (Arc<Geometry>, String, Option<Holder>);
 pub(crate) use export::CREDIT;
 pub(crate) use panel::Pause;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ui;
 use scad_engine::{Engine, Geometry, Job, MemoryFiles};
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use serde_json::json;
 use std::sync::Arc;
 macro_rules! source {
     ($file:literal) => {
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/models/cases/", $file))
+        include_str!(concat!("../models/cases/", $file))
     };
 }
 mod scad;

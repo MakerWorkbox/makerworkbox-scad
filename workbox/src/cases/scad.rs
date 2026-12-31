@@ -115,10 +115,10 @@ impl Design {
         );
         files.insert("rugged-box-gridfinity.scad", strip(&library).into_bytes());
         files.insert("main.scad", entry.into_bytes());
-        files.insert("LICENSE", source!("LICENSE").as_bytes());
+        files.insert("LICENSE", include_str!("../../models/cases/LICENSE").as_bytes());
         files.insert(
             "gridfinity-rebuilt-openscad/LICENSE",
-            source!("gridfinity-rebuilt-openscad/LICENSE").as_bytes(),
+            include_str!("../../models/cases/gridfinity-rebuilt-openscad/LICENSE").as_bytes(),
         );
         files.insert(
             "README.md",

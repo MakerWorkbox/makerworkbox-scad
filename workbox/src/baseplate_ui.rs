@@ -386,6 +386,7 @@ impl Desktop {
                 crate::shell::navigation::queued(ui.ctx());
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if current == key
             && single
             && fits
@@ -396,6 +397,11 @@ impl Desktop {
                 .save_file()
         {
             self.error = self.export(&path, format).err();
+        }
+        #[cfg(target_arch = "wasm32")]
+        if current == key && single && fits && let Some((ext,format)) = export
+            && let Some(mesh) = state.mesh.as_deref() {
+            self.error = crate::download_mesh(&format!("GridClick-{id}-{part}.{ext}"), mesh, format).err();
         }
         canvas.show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {

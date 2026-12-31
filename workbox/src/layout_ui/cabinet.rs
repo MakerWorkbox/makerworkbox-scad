@@ -8,6 +8,7 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    #[cfg(not(target_arch = "wasm32"))]
     fn csv_menu(&mut self, ui: &mut Ui, plan: &mut Layout, interior: bool) {
         use crate::labels::sheets;
         let Some(result) = sheets::menu(
@@ -42,6 +43,7 @@ impl Panel {
             Err(e) => self.error = Some(e),
         }
     }
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
@@ -81,6 +83,7 @@ impl Panel {
                 .labelled_by(caption)
                 .on_hover_text(&c.active);
             ui.menu_button("Manage", |ui| {
+                #[cfg(not(target_arch = "wasm32"))]
                 self.csv_menu(ui, plan, interior);
                 ui.separator();
                 for (kind, title) in [

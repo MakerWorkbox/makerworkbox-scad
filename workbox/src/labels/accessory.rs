@@ -3,6 +3,7 @@ use super::render::{MODEL, run};
 use scad_engine::{Color, Engine, Geometry};
 use serde_json::json;
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ui;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

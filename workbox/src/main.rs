@@ -27,6 +27,7 @@ mod scad_agent;
 mod tools;
 mod web_import;
 use shell::Tab;
+use workbox_scad_ui::Workbench as HostEditor;
 mod sbc;
 mod shell;
 mod sidebar;

@@ -66,13 +66,6 @@ use std::{
 };
 use workbox_cad_ui::SolidView;
 use workbox_scad_ui::Icon;
-pub(crate) fn valid_attribution(url: &str) -> bool {
-    github::parts(url).is_ok()
-}
-pub(crate) fn valid_origin(url: &str, entry: &str) -> bool {
-    github::parts(url).is_ok_and(|(_, path)| path == entry)
-}
-
 fn libraries(root: &std::path::Path) -> Result<Box<dyn scad_engine::FileSource + Sync>, String> {
     let files = scad_engine::DiskFiles::default()
         .restricted_to(root)

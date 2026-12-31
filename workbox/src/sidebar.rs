@@ -258,6 +258,7 @@ impl Desktop {
             return;
         }
         let revision = self.history.revision();
+        #[cfg(not(target_arch = "wasm32"))]
         if self.deadline.is_some() && self.history.project().slot_labels.is_some() {
             ui.scroll_to_cursor_animation(Some(Align::Min), egui::style::ScrollAnimation::none());
         }
@@ -265,6 +266,7 @@ impl Desktop {
         if revision != self.history.revision() || result.is_err() {
             self.error = result.err();
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if ui
             .button("Edit copies in Labels…")
             .on_hover_text("Create separate copies in the label library.")
@@ -279,6 +281,7 @@ impl Desktop {
 
     pub(super) fn properties(&mut self, ui: &mut Ui) {
         let mut bin = self.history.bin();
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(session) = &self.session {
             session.controls(ui, self.history.revision());
         }
@@ -290,7 +293,10 @@ impl Desktop {
                     // The same section helpers also draw the Planner. Scope the
                     // selection to this bin editor and scroll only on a new pick.
                     let key = ui.scope_id().with("bin-selection");
+                    #[cfg(not(target_arch = "wasm32"))]
                     let selection = self.inspect.selection(self.history.revision());
+                    #[cfg(target_arch = "wasm32")]
+                    let selection = self.selected_feature;
                     ui.data_mut(|d| {
                         d.remove::<(Target, bool)>(key);
                         if let Some(selected) = selection {

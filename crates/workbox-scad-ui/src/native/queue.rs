@@ -2,13 +2,6 @@
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-pub struct PrintPart {
-    pub name: String,
-    pub source: u64,
-    pub version: u64,
-    pub geometry: Arc<Geometry>,
-}
-
 pub(super) type Profile = Arc<dyn Fn(Vec<u8>) -> Result<Vec<u8>, String> + Send + Sync>;
 #[derive(Default)]
 pub(super) struct Queue {

@@ -1,0 +1,49 @@
+[workspace]
+
+[package]
+name = "makerworkbox-browser"
+version = "0.2.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+path = "../src/web.rs"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+egui = "=0.37.0"
+eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "wgpu", "accesskit"] }
+workbox-scad-ui = { path = "../../crates/workbox-scad-ui" }
+workbox-ui = { path = "../../crates/workbox-ui" }
+workbox-cad-ui = { path = "../../crates/workbox-cad-ui" }
+scad-engine = {path = "../../crates/scad-engine"}
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+
+sha2 = "0.11"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+image-webp = "0.2.5"
+resvg = { version = "0.49", default-features = false }
+percent-encoding = "2.3"
+customizer-runtime = { path = "../customizer-runtime" }
+harfrust = "0.16.2"
+gridclick = {path="../gridclick"}
+zip = { version = "9", default-features = false, features = ["deflate"] }
+base64 = "0.22"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+png = "0.18"
+
+tempfile = "3"
+schemars = "1.2.3"
+uuid = {version="1", features=["v4","js"]}
+manifold3d = { version = "0.5.1", default-features = false, features = ["unstable-wasm-uu"] }
+
+[patch.crates-io]
+manifold3d-sys = { path = "../../target/patched/manifold3d-sys" }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"

@@ -14,10 +14,17 @@ use egui::{
     text::{CCursor, CCursorRange},
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{EditorModel, Icon, PrintPart, Workbench, model_files, shell};
+pub use native::{EditorModel, Icon, Workbench, model_files, shell};
 use scad_engine::MemoryFiles;
 use scad_language::{CompletionList, Language};
 use std::ops::Range;
+
+pub struct PrintPart {
+    pub name: String,
+    pub source: u64,
+    pub version: u64,
+    pub geometry: std::sync::Arc<scad_engine::Geometry>,
+}
 
 #[derive(Default)]
 pub struct SourceEditor {

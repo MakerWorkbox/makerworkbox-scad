@@ -4,7 +4,7 @@
 #
 # Needs Visual Studio with "C++ Clang tools for Windows", and the libc++ headers of Emscripten:
 # from the .NET workload `wasm-tools`, or any copy named in WASM_CXX_SHIM_LIBCXX_HEADERS.
-param([switch]$Editor)
+param([switch]$Editor, [switch]$Workbox)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 . "$PSScriptRoot\env.ps1"
@@ -44,11 +44,32 @@ Push-Location "$root\wasm"
 $generator = $env:CMAKE_GENERATOR
 $env:CMAKE_GENERATOR = 'Ninja'
 try {
-    if ($Editor) { cargo build --manifest-path ui/Cargo.toml --release --locked } else { cargo build --release }
+    if ($Workbox) { cargo build --manifest-path ../workbox/web/Cargo.toml --release --locked }
+    elseif ($Editor) { cargo build --manifest-path ui/Cargo.toml --release --locked } else { cargo build --release }
     if ($LASTEXITCODE) { throw 'cargo build failed.' }
 } finally {
     $env:CMAKE_GENERATOR = $generator
     Pop-Location
+}
+if ($Workbox) {
+    $out = "$root\target\browser"
+    New-Item $out -ItemType Directory -Force | Out-Null
+    wasm-bindgen --target web --no-typescript --out-dir $out "$root\target\wasm\wasm32-unknown-unknown\release\makerworkbox_browser.wasm"
+    if ($LASTEXITCODE) { throw 'wasm-bindgen failed.' }
+    node "$PSScriptRoot\pack-browser.mjs"
+    if ($LASTEXITCODE) { throw 'Browser packaging failed.' }
+    node "$PSScriptRoot\licenses.mjs" --browser
+    if ($LASTEXITCODE) { throw 'Browser licenses failed.' }
+    $fonts = [System.IO.Compression.ZipFile]::OpenRead("$root\workbox\label-fonts.zip")
+    try {
+        foreach ($entry in $fonts.Entries | Where-Object { $_.FullName -like 'licenses/*.txt' } | Sort-Object FullName) {
+            $reader = [System.IO.StreamReader]::new($entry.Open())
+            try {
+                Add-Content -LiteralPath "$root\wasm\dist\workbox\licenses.txt" -Value ("`n" + $entry.Name + "`n" + $reader.ReadToEnd()) -Encoding utf8
+            } finally { $reader.Dispose() }
+        }
+    } finally { $fonts.Dispose() }
+    return
 }
 if ($Editor) {
     $out = "$root\wasm\dist\editor"

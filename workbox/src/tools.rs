@@ -2,6 +2,7 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod gizmo;
+#[cfg(not(target_arch = "wasm32"))]
 mod photo;
 mod scad;
 mod svg;

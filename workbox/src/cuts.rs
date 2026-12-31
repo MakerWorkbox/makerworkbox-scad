@@ -2,8 +2,10 @@
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 mod blades;
 mod engine;
+#[cfg(not(target_arch = "wasm32"))]
 pub use blades::Blades;
 
 #[cfg(test)]
@@ -291,7 +293,9 @@ impl Job {
 }
 
 mod print;
+#[cfg(not(target_arch = "wasm32"))]
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
 pub use ui::Workbench;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

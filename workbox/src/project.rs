@@ -1,4 +1,5 @@
 pub mod cabinet;
+pub(crate) mod origin;
 pub(crate) mod models;
 use crate::{
     baseplate::Baseplate,
@@ -236,11 +237,15 @@ pub fn open(path: &Path) -> Result<Project, String> {
     File::open(path)
         .and_then(|f| f.take((MAX_FILE + 1) as u64).read_to_end(&mut data))
         .map_err(|e| e.to_string())?;
+    decode(&data)
+}
+
+pub(crate) fn decode(data: &[u8]) -> Result<Project, String> {
     if data.len() > MAX_FILE {
         return Err("This file is too large for a Maker Workbox project.".into());
     }
     let mut project: FileData =
-        serde_json::from_slice(&data).map_err(|e| format!("Invalid Maker Workbox project. {e}"))?;
+        serde_json::from_slice(data).map_err(|e| format!("Invalid Maker Workbox project. {e}"))?;
     models::validate(&project.models)?;
     models::connect(&mut project.models, &project.model_files);
     let hf = project.layout.as_ref().is_some_and(|p| p.case.is_some())
