@@ -16,6 +16,17 @@ pub enum Section {
     Main,
     Left,
     Right,
+    /// The 64811 uses a single rotated grid with its own cell addresses.
+    Turned,
+}
+impl Case {
+    pub fn main_section(self) -> Section {
+        if self.is_small() {
+            Section::Turned
+        } else {
+            Section::Main
+        }
+    }
 }
 impl Section {
     fn main(&self) -> bool {
@@ -119,7 +130,8 @@ impl Tile {
     }
     pub fn covers(&self, section: Section, x: u8, y: u8) -> bool {
         if let Some(mask) = self.bin.shape {
-            return x > 0
+            return (self.section == Section::Turned) == (section == Section::Turned)
+                && x > 0
                 && y > 0
                 && mask & crate::hf::shape::bit(section, (x - 1) / 2, (y - 1) / 2) != 0;
         }
@@ -189,22 +201,52 @@ pub fn tile_color(i: usize) -> [u8; 3] {
         [214, 166, 87],
     ][i % 4]
 }
-// HF's 10 × 4 main section expressed in half-cell coordinates.
-const HF_MAIN: [[u8; 2]; 2] = [[1, 1], [21, 9]];
 impl Layout {
     pub fn for_case(case: Case) -> Self {
+        let [width, depth] = case.main_grid().map(f64::from);
         Self {
             case: Some(case),
-            width: 10.,
-            depth: 4.,
+            width,
+            depth,
             ..Default::default()
         }
+    }
+    /// Factory layout viewed with the handle at the front.
+    pub fn case_preset(case: Case) -> Self {
+        let mut p = Self::for_case(case);
+        if case.is_small() {
+            for y in (0..6).step_by(2) {
+                p.tiles.push(Tile {
+                    section: Section::Turned,
+                    ..Tile::new(0, y, p.new_bin(2, 1))
+                });
+            }
+            for y in 0..6 {
+                for x in 1..3 {
+                    p.tiles.push(Tile {
+                        section: Section::Turned,
+                        ..Tile::new(x, y, p.new_bin(1, 1))
+                    });
+                }
+            }
+        }
+        p
+    }
+
+    pub fn accepts_bin(&self, bin: &Bin) -> bool {
+        // Custom footprints use the organizer's absolute cell addresses.
+        let expected = if bin.shape.is_some() {
+            self.case
+        } else {
+            self.case.map(Case::bin_case)
+        };
+        bin.hf.map(|h| h.case) == expected
     }
     pub fn new_bin(&self, width: u8, depth: u8) -> Bin {
         Bin {
             width,
             depth,
-            ..self.case.map_or_else(
+            ..self.case.map(Case::bin_case).map_or_else(
                 || Bin {
                     height: self.height,
                     ..Default::default()
@@ -228,26 +270,33 @@ impl Layout {
         self.usable().map(|n| (n / 42.).floor() as u8)
     }
     pub fn legacy_hf(&self) -> bool {
-        self.case.is_some() && [self.width, self.depth] != [10., 4.]
+        self.case.is_some_and(|c| {
+            !c.is_small() && [self.width, self.depth] != c.main_grid().map(f64::from)
+        })
     }
     pub fn into_current(mut self) -> Result<Self, String> {
         self.validate()?;
-        if self.legacy_hf() && self.tiles.iter().all(|t| Self::inside(t, HF_MAIN)) {
-            self.width = 10.;
-            self.depth = 4.;
+        if self.legacy_hf()
+            && let Some(case) = self.case
+        {
+            let main = Self::for_case(case).regions()[0];
+            if self.tiles.iter().all(|t| Self::inside(t, main.bounds())) {
+                [self.width, self.depth] = main.cells.map(f64::from);
+            }
         }
         Ok(self)
     }
     pub fn fit_hf(&self) -> Result<Self, String> {
         let mut fixed = Self::for_case(self.case.ok_or("Select an HF case.")?);
         fixed.height = self.height;
+        let bounds = fixed.regions()[0].bounds();
         for t in &self.tiles {
-            if Self::inside(t, HF_MAIN) {
+            if Self::inside(t, bounds) {
                 fixed.tiles.push(t.clone());
             }
         }
         for t in &self.tiles {
-            if !Self::inside(t, HF_MAIN) {
+            if !Self::inside(t, bounds) {
                 fixed.add(t.clone())?;
             }
         }
@@ -391,15 +440,16 @@ impl Layout {
             let h = c.preset();
             [h.pitch_x, h.pitch_y]
         });
+        let section = self.case.map_or(Section::Main, Case::main_section);
         let main = Region {
-            section: Section::Main,
+            section,
             cells: self.grid(),
             origin: self.grid_origin(),
-            pitch,
+            pitch: section.orient(pitch),
             edges: self.half_edges,
         };
         let mut regions = vec![main];
-        if self.case.is_some() && !self.legacy_hf() {
+        if self.case.is_some_and(|case| !case.is_small()) && !self.legacy_hf() {
             let [w, d] = main.size();
             for (section, left) in [(Section::Left, 0.), (Section::Right, w - 2. * pitch[1])] {
                 regions.push(Region {
@@ -419,6 +469,9 @@ impl Layout {
         }
         let regions = self.regions();
         let [w, d] = regions[0].size();
+        if self.case.is_some_and(Case::is_small) {
+            return [w, d + 42.];
+        }
         [w, d + regions.get(1).map_or(0., |r| r.size()[1])]
     }
     fn inside(t: &Tile, [lo, hi]: [[u8; 2]; 2]) -> bool {
@@ -454,15 +507,21 @@ impl Layout {
         if self.tiles.len() > 576 {
             return Err("Use at most 576 bins per layout.".into());
         }
+        if self.case.is_some_and(Case::is_small)
+            && ([self.width, self.depth] != Case::Small.main_grid().map(f64::from)
+                || !no_edges(&self.half_edges))
+        {
+            return Err("The HF 64811 uses a 3 × 6 grid.".into());
+        }
         if self.case.is_some()
             && (self.width.fract() != 0. || self.depth.fract() != 0. || !no_edges(&self.half_edges))
         {
             return Err("HF cases use a fixed 10 × 4 grid with two 2 × 2 front sections.".into());
         }
         let regions = self.regions();
-        let mut taken = [[[false; 50]; 50]; 3];
+        let mut taken = [[[false; 50]; 50]; 4];
         for t in &self.tiles {
-            if t.bin.hf.map(|h| h.case) != self.case {
+            if !self.accepts_bin(&t.bin) {
                 return Err("Choose a bin for the same system as the layout.".into());
             }
             if self.case.is_some() && t.section.orient(t.offset)[0] {
@@ -470,7 +529,7 @@ impl Layout {
             }
             t.bin.validate()?;
             if let Some(mask) = t.bin.shape {
-                if self.legacy_hf() || t.section != Section::Main || t.start() != [1, 1] {
+                if self.legacy_hf() || t.section != regions[0].section || t.start() != [1, 1] {
                     return Err("Edit the footprint to reposition this bin.".into());
                 }
                 for cell in crate::hf::shape::cells(self.case.unwrap(), mask) {
@@ -606,6 +665,7 @@ impl Layout {
 
     pub fn add(&mut self, mut tile: Tile) -> Result<usize, String> {
         if tile.bin.shape.is_some() {
+            tile.section = self.case.map_or(Section::Main, Case::main_section);
             let mut trial = self.clone();
             trial.tiles.push(tile);
             trial.validate()?;
@@ -818,7 +878,7 @@ impl Layout {
             let x = left + w / 2. - width / 2.;
             let y = depth / 2. - top - d / 2.;
             for v in &mut part.vertices {
-                if !t.section.main() {
+                if !t.section.main() && t.bin.shape.is_none() {
                     *v = [v[1], -v[0], v[2]];
                 }
                 v[0] += x;
@@ -1082,6 +1142,104 @@ mod tests {
             assert!((v - want).abs() < 0.001, "{v} != {want}");
         }
     }
+}
+
+#[test]
+fn small_storehouse_uses_medium_bins_with_handle_outside_the_grid() {
+    for (case, medium, height) in [
+        (Case::Small, Case::Medium, 49.25),
+        (Case::SmallLegacy, Case::Legacy, 46.25),
+    ] {
+        let mut p = Layout::case_preset(case);
+        p.validate().unwrap();
+        assert!(!p.legacy_hf());
+        assert_eq!(p.grid(), [3, 6]);
+        assert_eq!(p.regions().len(), 1);
+        let r = p.regions()[0];
+        assert_eq!(r.pitch, [55.5, 40.6]);
+        assert_eq!(r.pick([80., r.size()[1] + 10.]), None);
+        assert_eq!(p.capacity(), 18.);
+        assert_eq!(p.used_cells(), 18.);
+        assert_eq!(p.blocked(None), (1 << 18) - 1);
+        assert_eq!(p.tiles.len(), 15);
+        for y in 0..6 {
+            for x in 0..3 {
+                let tile = p
+                    .tiles
+                    .iter()
+                    .find(|t| t.covers(r.section, x * 2 + 1, y * 2 + 1))
+                    .unwrap();
+                let width = if x == 0 { 2 } else { 1 };
+                assert_eq!(
+                    tile.bin,
+                    Bin {
+                        width,
+                        ..medium.bin()
+                    }
+                );
+                assert_eq!(tile.span(), [2, 2 * width]);
+            }
+        }
+        let jobs = p.jobs(&[]).unwrap();
+        assert_eq!(jobs.len(), 2);
+        for job in jobs {
+            let b = job.bin().unwrap();
+            assert_eq!(b.hf, Some(medium.preset()));
+            assert_eq!(job.copies(), if b.width == 2 { 3 } else { 12 });
+        }
+        assert!(p.add(Tile::new(0, 0, medium.bin())).is_err());
+        let g = p.render(&mut Engine::default(), &|| false).unwrap();
+        let Geometry::Solid(mesh) = g.as_ref() else {
+            panic!()
+        };
+        for (got, want) in mesh
+            .bounds()
+            .unwrap()
+            .size()
+            .into_iter()
+            .zip([165.75, 242.85, height])
+        {
+            assert!((got - want).abs() < 0.001, "{got} != {want}");
+        }
+        p.split_hf_cell(3, false).unwrap();
+        assert_eq!(p.tiles[3].start(), [3, 1]);
+        assert_eq!(p.tiles.last().unwrap().start(), [4, 1]);
+        p.tiles.clear();
+        p.add(Tile::new(0, 0, medium.bin())).unwrap();
+        assert_eq!(p.tiles[0].section, Section::Turned);
+        p.depth = 7.;
+        assert!(p.validate().is_err());
+    }
+}
+
+#[test]
+fn small_storehouse_custom_cells_reach_bottom_row_and_render_in_place() {
+    let case = Case::Small;
+    let mut p = Layout::for_case(case);
+    let mask = (1 << 13) | (1 << 16) | (1 << 17);
+    assert!(
+        crate::hf::shape::tile(case, 1 << 18)
+            .bin
+            .validate()
+            .is_err()
+    );
+    p.add(crate::hf::shape::tile(case, mask)).unwrap();
+    assert_eq!(p.blocked(None), mask);
+    assert!(p.tiles[0].covers(Section::Turned, 6, 12));
+    assert!(!p.tiles[0].covers(Section::Turned, 6, 10));
+    assert!(p.add(crate::hf::shape::tile(case, 1 << 17)).is_err());
+    let g = p.render(&mut Engine::default(), &|| false).unwrap();
+    let Geometry::Solid(mesh) = g.as_ref() else {
+        panic!()
+    };
+    let size = mesh.bounds().unwrap().size();
+    // Straight custom walls clear the tapered case at its narrowest point.
+    let h = Case::Medium.preset();
+    let clearance = h.gap + 2. * h.draft;
+    assert!(
+        (size[0] - (111. - clearance)).abs() < 0.02 && (size[1] - (81.2 - clearance)).abs() < 0.02,
+        "{size:?}"
+    );
 }
 
 #[test]

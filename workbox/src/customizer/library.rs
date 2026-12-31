@@ -210,7 +210,12 @@ fn builtins(tab: Tab, hf: bool) -> impl Iterator<Item = Model> {
             "Gridfinity bins",
             "Dividers, pockets and labels",
         ),
-        (Tab::Bins, true, "HF bins", "Harbor Freight 93928 / 93927"),
+        (
+            Tab::Bins,
+            true,
+            "HF bins",
+            "Storehouse 64811 / 93928 / 93927",
+        ),
         (
             Tab::Labels,
             false,

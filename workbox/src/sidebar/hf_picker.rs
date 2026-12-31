@@ -19,7 +19,7 @@ fn hf_rectangle_uses_real_sections() {
 fn caption(c: &Cell) -> String {
     let [w, d] = c.section.orient([c.x + 1, c.y + 1]);
     let location = match c.section {
-        Section::Main => "Main",
+        Section::Main | Section::Turned => "Main",
         Section::Left => "Front left",
         Section::Right => "Front right",
     };

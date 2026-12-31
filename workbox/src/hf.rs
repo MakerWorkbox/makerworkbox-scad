@@ -8,14 +8,35 @@ pub enum Case {
     Medium,
     Legacy,
     Large,
+    Small,
+    SmallLegacy,
 }
 impl Case {
+    pub fn main_grid(self) -> [u8; 2] {
+        if self.is_small() { [3, 6] } else { [10, 4] }
+    }
+
+    pub fn is_small(self) -> bool {
+        matches!(self, Self::Small | Self::SmallLegacy)
+    }
+
+    /// The 64811 takes medium bins turned through 90 degrees.
+    pub fn bin_case(self) -> Self {
+        match self {
+            Self::Small => Self::Medium,
+            Self::SmallLegacy => Self::Legacy,
+            _ => self,
+        }
+    }
+
     pub fn offers_half_depth(self) -> bool {
-        matches!(self, Self::Medium | Self::Legacy)
+        matches!(self.bin_case(), Self::Medium | Self::Legacy)
     }
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Small => "HF small · 64811 · New",
+            Self::SmallLegacy => "HF small · 64811 · Old",
             Self::Medium => "HF medium · New",
             Self::Legacy => "HF medium · Old",
             Self::Large => "HF large",
@@ -23,8 +44,8 @@ impl Case {
     }
     pub fn preset(self) -> Hf {
         let (pitch_x, pitch_y, height, draft, gap) = match self {
-            Self::Medium => (40.6, 55.5, 49.25, 0.40717, 0.75),
-            Self::Legacy => (40.6, 55.5, 46.25, 0.43358, 0.75),
+            Self::Medium | Self::Small => (40.6, 55.5, 49.25, 0.40717, 0.75),
+            Self::Legacy | Self::SmallLegacy => (40.6, 55.5, 46.25, 0.43358, 0.75),
             Self::Large => (40., 55., 94., 1., 1.7),
         };
         Hf {

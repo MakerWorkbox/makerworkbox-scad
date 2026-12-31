@@ -36,7 +36,13 @@ impl Cabinet {
                 .chain(d.interior.iter())
                 .flat_map(|l| l.tiles.iter().map(|t| &t.bin))
         });
-        let stored = if bins.clone().any(|b| !b.grid_shape.is_empty()) {
+        let stored = if self.stored.iter().any(|(_, d)| {
+            std::iter::once(&d.layout)
+                .chain(d.interior.iter())
+                .any(|p| p.case.is_some_and(crate::hf::Case::is_small))
+        }) {
+            28
+        } else if bins.clone().any(|b| !b.grid_shape.is_empty()) {
             27
         } else if self.stored.iter().any(|(_, d)| {
             d.layout.needs_v26() || d.interior.as_ref().is_some_and(Layout::needs_v26)
@@ -211,4 +217,6 @@ fn grid_shape_in_stored_interior_alone_needs_v27() {
         }),
     ));
     assert_eq!(cabinet.version(1), 27);
+    Arc::make_mut(&mut cabinet.stored[0].1).layout = Layout::for_case(crate::hf::Case::SmallLegacy);
+    assert_eq!(cabinet.version(1), 28);
 }

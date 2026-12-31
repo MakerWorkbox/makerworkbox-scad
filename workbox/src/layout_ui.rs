@@ -24,6 +24,17 @@ mod resize;
 mod top_view;
 mod views;
 use views::{Mode, Split};
+fn bin_system_hint(plan: &Layout, bin: &crate::bin::Bin) -> String {
+    if let Some(case) = plan.case {
+        if bin.shape.is_some() && bin.hf.is_some_and(|h| h.case != case) {
+            return "This footprint belongs to another case. Choose Custom bin in Planner to draw one here.".into();
+        }
+        format!("Choose {} in Bins first.", case.bin_case().name())
+    } else {
+        "Choose Gridfinity in Bins first.".into()
+    }
+}
+
 fn half_grid(ui: &mut Ui, plan: &mut Layout) -> bool {
     ui.label("Half grid");
     let mut changed = false;
@@ -124,21 +135,37 @@ impl Planner {
                 .selected_text(system.map_or("Gridfinity drawer", Case::name))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut system, None, "Gridfinity drawer");
-                    for c in [Case::Medium, Case::Legacy, Case::Large] {
+                    for c in [
+                        Case::Small,
+                        Case::SmallLegacy,
+                        Case::Medium,
+                        Case::Legacy,
+                        Case::Large,
+                    ] {
                         ui.selectable_value(&mut system, Some(c), c.name());
                     }
                 })
                 .response
                 .labelled_by(id);
             if system != p.case {
-                if !p.tiles.is_empty() || !p.reserved_cells.is_empty() {
+                let factory = p
+                    .case
+                    .is_some_and(|case| case.is_small() && *p == Layout::case_preset(case));
+                if (!p.tiles.is_empty() && !factory) || !p.reserved_cells.is_empty() {
                     return Err("Clear the bins and blocked cells before changing systems.".into());
                 }
-                *p = system.map_or_else(Layout::default, Layout::for_case);
+                *p = system.map_or_else(Layout::default, Layout::case_preset);
                 self.clear_selection();
             }
         }
-        if !p.tiles.is_empty() && ui.button("Clear layout").clicked() {
+        if let Some(case) = p.case.filter(|c| c.is_small())
+            && p.tiles.is_empty()
+        {
+            if ui.button("Load 15 bins").clicked() {
+                *p = Layout::case_preset(case);
+                self.clear_selection();
+            }
+        } else if !p.tiles.is_empty() && ui.button("Clear layout").clicked() {
             p.tiles.clear();
             if p.legacy_hf() {
                 p.width = 10.;
@@ -152,6 +179,13 @@ impl Planner {
                 *p = p.fit_hf()?;
                 self.clear_selection();
             }
+        } else if let Some(case) = p.case.filter(|c| c.is_small()) {
+            ui.strong("3 × 6 grid");
+            ui.small(format!(
+                "Medium bins turned 90° · {} mm high",
+                case.preset().height
+            ));
+            ui.small("Check the fit before printing the full set.");
         } else if p.case.is_some() {
             let [w, d] = p.area();
             ui.strong("10 × 4 main grid");
@@ -309,7 +343,7 @@ impl Planner {
                 && current.half_units() == [2, 1];
             if ui
                 .add_enabled(
-                    current.hf.map(|h| h.case) == p.case,
+                    p.accepts_bin(current),
                     Button::new(if pair {
                         "Add current pair".into()
                     } else if !current.rectangular() {
@@ -322,7 +356,7 @@ impl Planner {
                         )
                     }),
                 )
-                .on_disabled_hover_text("Choose the matching system in Bins first.")
+                .on_disabled_hover_text(bin_system_hint(p, current))
                 .clicked()
             {
                 let mut tile = Tile::new(0, 0, current.clone());
@@ -587,9 +621,9 @@ impl Planner {
                 }
             }
         }
-        if regions.len() == 3 {
+        if regions.len() == 3 || p.case.is_some_and(Case::is_small) {
             paint.text(
-                point(width / 2., depth - regions[1].pitch[1]),
+                point(width / 2., (depth + regions[0].size()[1]) / 2.),
                 Align2::CENTER_CENTER,
                 "Handle",
                 FontId::proportional(14.),
@@ -972,15 +1006,15 @@ impl Desktop {
                         }
                         if ui
                             .add_enabled(
-                                current.hf.map(|h| h.case) == plan.case,
+                                plan.accepts_bin(&current),
                                 Button::new("Replace with current bin")
                                     .min_size(egui::vec2(ui.available_width(), 30.)),
                             )
-                            .on_disabled_hover_text("Choose the matching system in Bins first.")
+                            .on_disabled_hover_text(bin_system_hint(&plan, &current))
                             .clicked()
                         {
                             if current.shape.is_some() {
-                                plan.tiles[i].section = Section::Main;
+                                plan.tiles[i].section = plan.case.map_or(Section::Main, Case::main_section);
                                 plan.tiles[i].set_start([1, 1]);
                             }
                             planner.footprint = None;
@@ -1025,7 +1059,7 @@ impl Desktop {
                 if ui.available_width() >= 310. {
                     if plan.legacy_hf() {
                         ui.strong(format!("Legacy grid · {cols} × {rows}"));
-                    } else if plan.case.is_some() {
+                    } else if plan.case.is_some_and(|case| !case.is_small()) {
                         ui.strong("10 × 4 + two 2 × 2 sections");
                     } else {
                         let r = plan.regions()[0];
@@ -1335,6 +1369,46 @@ fn half_grid_respects_each_edge_and_round_trips_in_a_stored_drawer() {
     h.load(project::open(&path).unwrap());
     h.drawer(Action::Switch, "Drawer 1").unwrap();
     assert_eq!(h.project().layout, plan);
+}
+
+#[test]
+fn small_storehouse_switch_reset_and_protect_edited_bins() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder()
+        .with_context_setup(crate::shell::fonts)
+        .with_size(vec2(360., 1000.))
+        .build_ui_state(
+            |ui, (planner, p, error)| {
+                if let Err(e) = planner.setup(ui, p, &crate::project::Project::default()) {
+                    *error = Some(e);
+                }
+            },
+            (Planner::default(), Layout::case_preset(Case::Small), None),
+        );
+    h.run();
+    h.get_by_role_and_label(egui::Role::ComboBox, "Layout system")
+        .click();
+    h.run();
+    h.get_by_label(Case::SmallLegacy.name()).click();
+    h.run();
+    let mut expected = Layout::case_preset(Case::SmallLegacy);
+    assert_eq!(h.state().1, expected);
+    h.get_by_label("Clear layout").click();
+    h.run();
+    assert_eq!(h.state().1, Layout::for_case(Case::SmallLegacy));
+    h.get_by_label("Load 15 bins").click();
+    h.run();
+    assert_eq!(h.state().1, expected);
+    assert!(h.state().2.is_none());
+    expected.tiles[0].name = "Bolts".into();
+    h.state_mut().1 = expected.clone();
+    h.get_by_role_and_label(egui::Role::ComboBox, "Layout system")
+        .click();
+    h.run();
+    h.get_by_label(Case::Medium.name()).click();
+    h.run();
+    assert!(h.state().2.is_some());
+    assert_eq!(h.state().1, expected);
 }
 
 #[test]

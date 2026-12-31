@@ -187,6 +187,16 @@ fn bin_version(
                 .chain(interior)
                 .flat_map(|p| p.tiles.iter().map(|t| &t.bin)),
         );
+    if layout
+        .into_iter()
+        .chain(interior)
+        .any(|p| p.case.is_some_and(crate::hf::Case::is_small))
+        || bins
+            .clone()
+            .any(|b| b.hf.is_some_and(|h| h.case.is_small()))
+    {
+        return 28;
+    }
     if bins.clone().any(|b| !b.grid_shape.is_empty()) {
         return 27;
     }
@@ -726,7 +736,7 @@ impl History {
         ]
         .into_iter()
         .flatten()
-        .find(|b| b.hf.map(|h| h.case) == case)
+        .find(|b| b.hf.map(|h| h.case.bin_case()) == case.map(crate::hf::Case::bin_case))
         .unwrap_or_else(|| case.map_or_else(Bin::default, crate::hf::Case::bin))
     }
     pub fn choose_bin_system(&mut self, hf: bool) -> Result<(), String> {
@@ -1166,6 +1176,23 @@ impl History {
 mod tests {
     use super::*;
     #[test]
+    fn small_storehouse_custom_bin_survives_switching_systems() {
+        use crate::hf::{Case, shape};
+        for case in [Case::Small, Case::SmallLegacy] {
+            let mut h = History::default();
+            let custom = shape::tile(case, (1 << 13) | (3 << 16)).bin;
+            h.edit(h.revision(), custom.clone()).unwrap();
+            h.choose_bin_system(false).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("other.mwb");
+            save(&path, h.project()).unwrap();
+            h.load(open(&path).unwrap());
+            let next = h.bin_for_case(Some(case.bin_case()));
+            h.edit(h.revision(), next).unwrap();
+            assert_eq!(h.bin(), custom);
+        }
+    }
+    #[test]
     fn home_resumes_bin_systems_within_one_project() {
         let mut h = History::default();
         h.edit(h.revision(), Bin::web_preset()).unwrap();
@@ -1318,6 +1345,46 @@ mod tests {
         assert!(h.baseplate_from_layout().is_err());
         assert!(h.layout_from_baseplate().is_err());
         assert_eq!(h.revision(), revision);
+    }
+
+    #[test]
+    fn small_storehouse_empty_partial_full_and_queued_shape_round_trip() {
+        use crate::hf::{Case, shape};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.mwb");
+        let check = |p: &Project| {
+            save(&path, p).unwrap();
+            let file: FileData = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(file.version, 28);
+            assert_eq!(open(&path).unwrap(), *p);
+        };
+        for case in [Case::Small, Case::SmallLegacy] {
+            let mut p = Project {
+                layout: Layout::case_preset(case),
+                ..Default::default()
+            };
+            check(&p);
+            p.layout.tiles.truncate(1);
+            check(&p);
+            p.layout.tiles.clear();
+            check(&p);
+            p.layout.add(shape::tile(case, 3 << 16)).unwrap();
+            p.jobs = p.layout.jobs(&[]).unwrap();
+            p.layout = Layout::default();
+            check(&p);
+            p.jobs.clear();
+            p.bin = shape::tile(case, 3 << 16).bin;
+            check(&p);
+        }
+        for case in [Case::Medium, Case::Legacy, Case::Large] {
+            let p = Project {
+                layout: Layout::for_case(case),
+                ..Default::default()
+            };
+            save(&path, &p).unwrap();
+            let file: FileData = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert!(file.version < 28);
+        }
     }
 
     #[test]

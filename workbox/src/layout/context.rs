@@ -42,11 +42,19 @@ impl Layout {
         };
         tray.block([0., 0., w, main_depth], [-3., -0.6], FLOOR);
         tray.block([-WALL, -WALL, w + 2. * WALL, WALL], [-3., rim], RIM);
+        let side = if regions.len() == 1 { main_depth } else { d };
         for x in [-WALL, w] {
-            tray.block([x, 0., WALL, d], [-3., rim], RIM);
+            tray.block([x, 0., WALL, side], [-3., rim], RIM);
         }
         if regions.len() == 1 {
-            tray.block([-WALL, d, w + 2. * WALL, WALL], [-3., rim], RIM);
+            tray.block([-WALL, main_depth, w + 2. * WALL, WALL], [-3., rim], RIM);
+            if d > main_depth {
+                // The small case handle sits outside the bins.
+                for x in [12., w - 24.] {
+                    tray.block([x, main_depth, 12., d - main_depth], [0., 9.], RIM);
+                }
+                tray.block([24., d - 12., w - 48., 12.], [0., 9.], RIM);
+            }
         } else {
             let wing = regions[1].size()[0];
             let reach = d - main_depth;

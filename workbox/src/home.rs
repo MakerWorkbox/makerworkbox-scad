@@ -31,7 +31,7 @@ const CARDS: [Card; 9] = [
     },
     Card {
         title: "HF bins",
-        blurb: "Fit Harbor Freight Storehouse organizers 93928 and 93927.",
+        blurb: "Fit Storehouse organizers 64811, 93928 and 93927.",
         color: 0xf5efce,
         art: include_bytes!("home/hf.webp"),
     },

@@ -584,6 +584,35 @@ pub(super) fn capture(
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
     h.run_steps(4);
     assert_eq!(h.state().history.project(), &blank);
+
+    let drawer = project::Project::new_drawer_project();
+    h.state_mut().history.load(drawer.clone());
+    h.state_mut().planner = layout_ui::Planner::default().with_split(true);
+    h.run_steps(6);
+    h.get_by_role_and_label(egui::Role::ComboBox, "Layout system")
+        .click();
+    h.run_steps(5);
+    h.get_by_label(hf::Case::Small.name()).click();
+    h.run_steps(5);
+    assert_eq!(
+        h.state().history.project().layout,
+        layout::Layout::case_preset(hf::Case::Small)
+    );
+    for _ in 0..120 {
+        h.step();
+        if h.state().planner.ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(h.state().planner.ready());
+    h.run_steps(4);
+    frame(&gpu, &h.ctx, h.output())
+        .save(root.join("hf-small.png"))
+        .unwrap();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(5);
+    assert_eq!(h.state().history.project(), &drawer);
 }
 
 // The default test pass lacks the Depth32Float attachment used by the CAD callbacks.

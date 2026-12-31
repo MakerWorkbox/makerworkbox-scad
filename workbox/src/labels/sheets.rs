@@ -229,7 +229,7 @@ pub(crate) fn bins(path: &Path, base: &Layout) -> Result<Layout, String> {
     plan.tiles.clear();
     read(path, BINS, |r| {
         let mut b = match r.get("settings") {
-            "" => plan.case.map_or_else(Bin::default, |c| c.bin()),
+            "" => plan.case.map_or_else(Bin::default, |c| c.bin_case().bin()),
             s => serde_json::from_str::<Bin>(s).map_err(err)?,
         };
         let [w, d] = [r.number("width", 0.)?, r.number("depth", 0.)?];
@@ -265,7 +265,9 @@ pub(crate) fn bins(path: &Path, base: &Layout) -> Result<Layout, String> {
                 return Err("Leave x, y and section blank to place multiple copies.".into());
             }
             tile.section = match r.get("section").to_ascii_lowercase().as_str() {
-                "" | "main" => Section::Main,
+                "" | "main" => plan
+                    .case
+                    .map_or(Section::Main, crate::hf::Case::main_section),
                 "left" => Section::Left,
                 "right" => Section::Right,
                 _ => return Err("Use Main, Left or Right.".into()),
@@ -299,7 +301,11 @@ pub(crate) fn save_bins(path: &Path, p: &Layout) -> Result<(), String> {
                 b.rows.to_string(),
                 x,
                 y,
-                format!("{:?}", t.section),
+                if t.section == Section::Turned {
+                    "Main".into()
+                } else {
+                    format!("{:?}", t.section)
+                },
                 "1".into(),
                 serde_json::to_string(b).map_err(err)?,
             ])
@@ -393,7 +399,11 @@ mod tests {
     fn editable_bins() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("bins.csv");
-        for plan in [Layout::example(), Layout::hf_example()] {
+        for plan in [
+            Layout::example(),
+            Layout::hf_example(),
+            Layout::case_preset(crate::hf::Case::Small),
+        ] {
             save_bins(&file, &plan).unwrap();
             assert_eq!(bins(&file, &plan).unwrap(), plan);
         }

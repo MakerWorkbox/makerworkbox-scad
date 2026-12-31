@@ -1,4 +1,5 @@
-//! Stable cell addresses: 40 main, then four in each rotated front section.
+//! Row-major within each organizer. Larger cases keep their original 40 main
+//! cells followed by four in each rotated front section.
 use super::Case;
 use crate::{
     bin::Bin,
@@ -16,6 +17,7 @@ pub struct Cell {
 pub fn bit(section: Section, x: u8, y: u8) -> u64 {
     let (base, w, d) = match section {
         Section::Main => (0, 10, 4),
+        Section::Turned => (0, 3, 6),
         Section::Left => (40, 2, 2),
         Section::Right => (44, 2, 2),
     };
@@ -63,7 +65,9 @@ pub fn bounds(cells: &[Cell]) -> [f64; 4] {
 }
 pub fn validate(bin: &Bin, mask: u64) -> Result<(), String> {
     let h = bin.hf.ok_or("Choose an HF organizer.")?;
-    if mask == 0 || mask >> 48 != 0 {
+    let [cols, rows] = h.case.main_grid();
+    let capacity = cols * rows + if h.case.is_small() { 0 } else { 8 };
+    if mask == 0 || mask >> capacity != 0 {
         return Err("Select cells inside the organizer.".into());
     }
     if bin
@@ -101,14 +105,17 @@ pub fn validate(bin: &Bin, mask: u64) -> Result<(), String> {
     }
 }
 pub fn tile(case: Case, mask: u64) -> Tile {
-    Tile::new(
-        0,
-        0,
-        Bin {
-            shape: Some(mask),
-            ..case.bin()
-        },
-    )
+    Tile {
+        section: case.main_section(),
+        ..Tile::new(
+            0,
+            0,
+            Bin {
+                shape: Some(mask),
+                ..case.bin()
+            },
+        )
+    }
 }
 pub fn source(case: Case, mask: u64) -> String {
     let h = case.preset();

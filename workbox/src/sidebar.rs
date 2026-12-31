@@ -245,7 +245,9 @@ impl Desktop {
         });
 
         if ui.button("Reset bin").clicked() {
-            bin = bin.hf.map_or_else(Bin::default, |h| h.case.bin());
+            bin = bin
+                .hf
+                .map_or_else(Bin::default, |h| h.case.bin_case().bin());
         }
         if bin != self.history.bin() {
             self.error = self.history.edit(self.history.revision(), bin).err();
@@ -284,7 +286,7 @@ impl Desktop {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 Frame::new().show(ui, |ui| {
-                    let previous = bin.hf.map(|h| h.case);
+                    let previous = bin.hf.map(|h| h.case.bin_case());
                     // The same section helpers also draw the Planner. Scope the
                     // selection to this bin editor and scroll only on a new pick.
                     let key = ui.scope_id().with("bin-selection");
@@ -325,7 +327,12 @@ impl Desktop {
                         }
                         return;
                     }
-                    if bin.hf.is_some() {
+                    if let Some(h) = bin.hf {
+                        if h.case.is_small() {
+                            ui.small("Custom footprint for the small 64811 case.");
+                        } else if matches!(h.case, Case::Medium | Case::Legacy) {
+                            ui.small("The small 64811 uses these bins turned 90°. Draw custom shapes in Planner.");
+                        }
                         hf_controls(ui, &mut bin);
                         self.bin_label_controls(ui, &bin);
                         return;
@@ -399,7 +406,7 @@ fn hf_controls(ui: &mut Ui, b: &mut Bin) {
             b.shape = Some(mask);
         }
         if ui.button("New rectangular bin").clicked() {
-            *b = case.bin();
+            *b = case.bin_case().bin();
         }
         return;
     }
