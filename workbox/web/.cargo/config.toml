@@ -1,0 +1,11 @@
+[build]
+target = "wasm32-unknown-unknown"
+target-dir = "../../target/wasm"
+
+# Workbox creates project and label IDs with the browser's random source.
+# Keep this separate from the standalone engine's import-free build.
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "link-arg=--export=__wasm_call_ctors",
+    "-C", "link-arg=-zstack-size=16777216",
+]

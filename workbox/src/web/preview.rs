@@ -179,6 +179,11 @@ pub fn generate(request: &str) -> Result<(), String> {
     let mesh = match &*geometry {
         Geometry::Solid(m) => m,
         Geometry::Flat(s) => {
+            pages = 0;
+            archive = std::io::Cursor::new(
+                scad_engine::write_shape(s, scad_engine::Format::Svg)
+                    .ok_or("Cannot export this drawing as SVG.")?,
+            );
             flat = s.to_mesh();
             &flat
         }

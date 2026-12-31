@@ -2,7 +2,7 @@ import init, { start, receive } from './makerworkbox_browser.js';
 
 const main = document.querySelector('main');
 const status = document.querySelector('[role=status]');
-let app, module, changed = false;
+let app, module, changed = false, projectGeneration = 0;
 
 globalThis.unsaved = dirty => { changed = dirty; };
 addEventListener('beforeunload', event => {
@@ -20,6 +20,7 @@ globalThis.download = (name, bytes) => {
 // A fallback download has no completion event. Keep the unsaved warning
 // until the browser confirms that a picked file has actually been written.
 globalThis.saveProject = async (bytes, revision) => {
+  const generation = projectGeneration;
   const data = bytes.slice();
   if (!window.showSaveFilePicker) {
     download('project.mwb', data);
@@ -33,7 +34,7 @@ globalThis.saveProject = async (bytes, revision) => {
     const stream = await handle.createWritable();
     await stream.write(data);
     await stream.close();
-    app.saved(revision);
+    if (generation === projectGeneration) app.saved(revision);
   } catch (e) {
     if (e.name !== 'AbortError' && confirm('Could not save the project. Download a copy instead?'))
       download('project.mwb', data);
@@ -68,6 +69,7 @@ for (const input of document.querySelectorAll('input')) {
       if (changed && !confirm(project ? 'Discard your unsaved changes and open this project?' :
         'Replace the open SCAD source? Unsaved changes to that source will be lost.')) return;
       app.open(name, data);
+      projectGeneration++;
     } catch (e) { alert(String(e)); }
   };
 }

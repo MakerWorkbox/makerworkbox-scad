@@ -82,6 +82,8 @@ impl HostEditor {
 }
 struct Desktop {
     tab: Tab,
+    builder_tab: Tab,
+    planner_tab: Tab,
     history: project::History,
     planner: layout_ui::Planner,
     plates: baseplate_ui::Plates,
@@ -192,7 +194,10 @@ impl Browser {
                 )
             };
             let source = Source::open(files.0, files.1)?;
+            let mut source = source;
             source.request()?;
+            // An import belongs to the project even after navigating away.
+            source.dirty = true;
             app.render.cancel(0);
             app.source = source;
             app.tab = Tab::Scad;
@@ -235,6 +240,8 @@ impl Desktop {
         view.set_fixed_frame(true);
         Self {
             tab,
+            builder_tab: Tab::Bins,
+            planner_tab: Tab::Layout,
             history,
             planner: Default::default(),
             plates: Default::default(),
@@ -383,8 +390,8 @@ impl Desktop {
                     self.tab = match chosen {
                         0 => Tab::Scad,
                         1 if self.tab == Tab::Scad => Tab::Document,
-                        1 => Tab::Bins,
-                        2 => Tab::Layout,
+                        1 => self.builder_tab,
+                        2 => self.planner_tab,
                         _ => Tab::Queue,
                     };
                     self.error = None;
@@ -508,6 +515,14 @@ impl Desktop {
                     self.printer_button(ui);
                 }
                 let current = self.shown == Some(self.key()) && self.mesh.is_some();
+                // Flat SCAD uses display triangles only. A zero plate count
+                // carries SVG data instead of a printable solid.
+                if current && self.pages == 0 {
+                    if ui.button("Download SVG").clicked() {
+                        download("drawing.svg", &self.archive);
+                    }
+                    return;
+                }
                 if self.tab != Tab::Queue
                     && ui
                         .add_enabled(current, theme::primary("Add to queue"))
@@ -579,34 +594,40 @@ impl Desktop {
                 });
             }
             Tab::Queue => {
-                egui::ScrollArea::vertical().show(ui,|ui|{
-                ui.heading("Print queue");
-                let mut jobs=self.history.project().jobs.clone();
-                let mut remove=None;
-                for (i,job) in jobs.iter_mut().enumerate(){
-                    ui.label(match job{
-                        queue::Job::Bin{bin,..}=>bin.size_label(),
-                        queue::Job::Label{label,..}=>label.title().to_string(),
-                        queue::Job::Case{part,..}=>format!("Case · {part:?}"),
-                        queue::Job::GridClick{gridclick,..}=>gridclick.name(),
-                        queue::Job::Scad{scad,..}=>scad.export_name(),
-                    });
-                    if let queue::Job::Scad{scad,..}=job && let Some(link)=&scad.model {
-                        let current=self.history.project().models.iter().find(|m|m.id==link.id);
-                        if current.is_none_or(|model| model.revision()!=link.revision)
-                            || (self.source.dirty && self.source.model.as_ref().is_some_and(|m|m.id==link.id)) {
-                            ui.colored_label(ui.visuals().warn_fg_color,"This plate uses the earlier copy. Remove it and queue the edited part to update it.");
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.heading("Print queue");
+                    let mut jobs = self.history.project().jobs.clone();
+                    let mut remove = None;
+                    for (i, job) in jobs.iter_mut().enumerate() {
+                        ui.label(match job {
+                            queue::Job::Bin { bin, .. } => bin.size_label(),
+                            queue::Job::Label { label, .. } => label.title().to_string(),
+                            queue::Job::Case { part, .. } => format!("Case · {part:?}"),
+                            queue::Job::GridClick { gridclick, .. } => gridclick.name(),
+                            queue::Job::Scad { scad, .. } => scad.export_name(),
+                        });
+                        if let queue::Job::Scad { scad, .. } = job && let Some(link) = &scad.model {
+                            let current = self.history.project().models.iter().find(|m| m.id == link.id);
+                            let edited = self.source.dirty && self.source.model.as_ref().is_some_and(|m| m.id == link.id);
+                            if edited || current.is_none_or(|model| model.revision() != link.revision) {
+                                ui.colored_label(
+                                    ui.visuals().warn_fg_color,
+                                    "Earlier copy. Remove it and queue the edited part to update this plate.",
+                                );
+                            }
                         }
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(job.copies_mut()).range(1..=999).prefix("Copies "));
+                            if ui.button("Remove").clicked() { remove = Some(i); }
+                        });
+                        ui.separator();
                     }
-                    ui.horizontal(|ui|{
-                        ui.add(egui::DragValue::new(job.copies_mut()).range(1..=999).prefix("Copies "));
-                        if ui.button("Remove").clicked(){remove=Some(i);}
-                    });
-                    ui.separator();
-                }
-                if let Some(i)=remove{jobs.remove(i);}
-                if jobs!=self.history.project().jobs{self.page=0;self.error=self.history.set_jobs(jobs).err();}
-            });
+                    if let Some(i) = remove { jobs.remove(i); }
+                    if jobs != self.history.project().jobs {
+                        self.page = 0;
+                        self.error = self.history.set_jobs(jobs).err();
+                    }
+                });
             }
             Tab::Labels => {
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -666,7 +687,7 @@ impl Desktop {
             return;
         }
         if self.requested != Some(key) {
-            if self.shown.is_some_and(|k| k.0 != key.0) {
+            if self.requested.is_some_and(|k| k.0 != key.0) {
                 self.mesh = None;
                 self.view = SolidView::default();
                 self.view.set_fixed_frame(true);
@@ -745,6 +766,11 @@ impl eframe::App for Desktop {
         if let Some(tab) = shell::switch(ui.ctx()) {
             self.tab = tab;
             self.error = None;
+        }
+        match self.tab {
+            Tab::Document | Tab::Bins | Tab::Labels => self.builder_tab = self.tab,
+            Tab::Layout | Tab::Baseplates => self.planner_tab = self.tab,
+            _ => {}
         }
         self.header(ui);
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {

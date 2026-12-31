@@ -39,12 +39,12 @@ if (-not (Test-Path $stamp) -or (Get-Content $stamp) -ne $hash) {
     Set-Content $stamp $hash
 }
 
-Push-Location "$root\wasm"
+if ($Workbox) { Push-Location "$root\workbox\web" } else { Push-Location "$root\wasm" }
 # Only for this build. With it, a native build in the same session finds a compiler that cannot link.
 $generator = $env:CMAKE_GENERATOR
 $env:CMAKE_GENERATOR = 'Ninja'
 try {
-    if ($Workbox) { cargo build --manifest-path ../workbox/web/Cargo.toml --release --locked }
+    if ($Workbox) { cargo build --release --locked }
     elseif ($Editor) { cargo build --manifest-path ui/Cargo.toml --release --locked } else { cargo build --release }
     if ($LASTEXITCODE) { throw 'cargo build failed.' }
 } finally {
